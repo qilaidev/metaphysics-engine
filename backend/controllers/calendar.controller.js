@@ -56,8 +56,7 @@ export const getDailyFortune = async (req, res, next) => {
       });
     }
 
-    const today = new Date();
-    const dailyPillars = calculateDailyPillars(today);
+    const dailyPillars = calculateDailyPillars();
 
     let fortune = null;
     if (userChart) {

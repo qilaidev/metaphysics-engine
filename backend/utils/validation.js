@@ -4,39 +4,6 @@ export const isUrlTooLong = (req) => {
   return url.length > MAX_URL_LENGTH;
 };
 
-export const parseIdParam = (value) => {
-  if (typeof value !== 'string') return null;
-  const num = parseInt(value, 10);
-  return Number.isFinite(num) && num > 0 ? num : null;
-};
-
-export const sanitizeQueryParam = (value) => {
-  if (typeof value !== 'string') return '';
-  return value.trim();
-};
-
-export const sanitizeNextPath = (value) => {
-  if (typeof value !== 'string') return '/profile';
-  const trimmed = value.trim();
-  if (!trimmed || !trimmed.startsWith('/')) return '/profile';
-  if (trimmed.startsWith('//')) return '/profile';
-  if (trimmed.includes('://')) return '/profile';
-  return trimmed;
-};
-
-export const isLocalUrl = (value) => {
-  if (!value || typeof value !== 'string') return false;
-  try {
-    const url = new URL(value);
-    return (
-      url.hostname === 'localhost' ||
-      url.hostname === '127.0.0.1' ||
-      url.hostname.startsWith('127.0.0.')
-    );
-  } catch {
-    return false;
-  }
-};
 export const isWhitespaceOnly = (value) =>
   typeof value === 'string' && value.length > 0 && value.trim().length === 0;
 
@@ -104,17 +71,52 @@ export const validateBaziInput = (raw) => {
     return { ok: false, payload: null, reason: 'invalid' };
   }
 
+  let birthMinute;
+  if (raw?.birthMinute !== undefined && raw?.birthMinute !== null && raw?.birthMinute !== '') {
+    const parsedMinute = Number(raw.birthMinute);
+    if (!Number.isInteger(parsedMinute) || parsedMinute < 0 || parsedMinute > 59) {
+      return { ok: false, payload: null, reason: 'invalid' };
+    }
+    birthMinute = parsedMinute;
+  }
+
+  let timezoneOffsetMinutes;
+  if (
+    raw?.timezoneOffsetMinutes !== undefined &&
+    raw?.timezoneOffsetMinutes !== null &&
+    raw?.timezoneOffsetMinutes !== ''
+  ) {
+    const parsedOffset = Number(raw.timezoneOffsetMinutes);
+    if (!Number.isInteger(parsedOffset) || parsedOffset < -840 || parsedOffset > 840) {
+      return { ok: false, payload: null, reason: 'invalid' };
+    }
+    timezoneOffsetMinutes = parsedOffset;
+  }
+
+  if (raw?.trueSolarTime !== undefined && typeof raw.trueSolarTime !== 'boolean') {
+    return { ok: false, payload: null, reason: 'invalid' };
+  }
+
+  const normalizedPayload = {
+    ...raw,
+    birthYear,
+    birthMonth,
+    birthDay,
+    birthHour,
+    gender,
+    birthLocation,
+    timezone,
+  };
+  if (birthMinute !== undefined) normalizedPayload.birthMinute = birthMinute;
+  else delete normalizedPayload.birthMinute;
+  if (timezoneOffsetMinutes !== undefined) {
+    normalizedPayload.timezoneOffsetMinutes = timezoneOffsetMinutes;
+  } else {
+    delete normalizedPayload.timezoneOffsetMinutes;
+  }
+
   return {
     ok: true,
-    payload: {
-      ...raw,
-      birthYear,
-      birthMonth,
-      birthDay,
-      birthHour,
-      gender,
-      birthLocation,
-      timezone,
-    },
+    payload: normalizedPayload,
   };
 };

@@ -334,8 +334,10 @@ describe('关键口径 key 不得静默改名', () => {
       specialPattern: 'rootless-follow-and-commanded-dominant',
       shenshaYangren: 'yangren-yang-stems-only',
       mingGongMonth: 'jieqi-month',
+      southernHemisphere: 'ecliptic-longitude-unchanged',
     },
     ziwei: {
+      lateZi: 'late-zi-same-lunar-day',
       leapMonth: 'leap-to-base-month',
       brightness: 'not-implemented',
       palaceSihua: 'palace-stem-sihua-fly',
@@ -456,7 +458,7 @@ describe('各模块 sharedKeys 不得静默漂移', () => {
   // 这两处漂移 rulings_lock 此前都抓不到，因为只锁了 rulings 键没锁 sharedKeys。
   const EXPECTED_SHARED = {
     bazi: ['lateZiDayRollover', 'solarTermPrecision', 'trueSolarTimeDefault'],
-    ziwei: ['lateZiDayRollover', 'solarTermPrecision', 'trueSolarTimeDefault'],
+    ziwei: ['trueSolarTimeDefault'],
     liuyao: ['ziChuDayRollover', 'solarTermPrecision'],
     liuren: ['solarTermPrecision', 'ziChuDayRollover'],
     qimen: ['solarTermPrecision', 'ziChuDayRollover'],

@@ -3,6 +3,7 @@ import express from 'express';
 import { hexagrams } from '../data/ichingHexagrams.js';
 import { withSchool } from '../constants/rulings.js';
 import { isValidCalendarDate } from '../utils/validation.js';
+import { getShanghaiWallClock } from '../utils/timezone.js';
 import { generateAIContent } from '../services/ai.service.js';
 import { createAiGuard, resolveClientKey } from '../lib/concurrency.js';
 import {
@@ -39,23 +40,33 @@ router.post('/divine', (req, res) => {
   if (method === 'time') {
     const body = req.body || {};
     const now = new Date();
-    // 可指定 year/month/day/hour 以复现；缺省才取服务器此刻
+    const shanghaiNow = getShanghaiWallClock(now);
+    const pickInt = (raw, fallback) => {
+      if (raw === undefined || raw === null || raw === '') return fallback;
+      const num = Number(raw);
+      return Number.isInteger(num) ? num : NaN;
+    };
+    // 可指定 year/month/day/hour 以复现；缺省才取东八区此刻
     const hasExplicit =
       body.year !== undefined ||
       body.month !== undefined ||
       body.day !== undefined ||
       body.hour !== undefined;
-    const year = Number.isInteger(Number(body.year)) ? Number(body.year) : now.getFullYear();
-    const month = Number.isInteger(Number(body.month)) ? Number(body.month) : now.getMonth() + 1;
-    const day = Number.isInteger(Number(body.day)) ? Number(body.day) : now.getDate();
-    const hour = Number.isInteger(Number(body.hour)) ? Number(body.hour) : now.getHours();
+    const year = pickInt(body.year, shanghaiNow.year);
+    const month = pickInt(body.month, shanghaiNow.month);
+    const day = pickInt(body.day, shanghaiNow.day);
+    const hour = pickInt(body.hour, shanghaiNow.hour);
     if (
+      !Number.isInteger(year) ||
       year < 1 ||
       year > 9999 ||
+      !Number.isInteger(month) ||
       month < 1 ||
       month > 12 ||
+      !Number.isInteger(day) ||
       day < 1 ||
       day > 31 ||
+      !Number.isInteger(hour) ||
       hour < 0 ||
       hour > 23 ||
       !isValidCalendarDate(year, month, day)

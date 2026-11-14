@@ -64,7 +64,18 @@ export const calculateRisingSign = ({
     -Math.cos(theta),
     Math.sin(theta) * Math.cos(epsilon) + Math.tan(phi) * Math.sin(epsilon)
   );
-  const ascDeg = normalizeAngle(radToDeg(ascRad) + 180);
+  let ascDeg = normalizeAngle(radToDeg(ascRad) + 180);
+
+  // 极圈内（|纬度| > 90°−ε ≈ 66.56°）黄道每日有一段时间越过天顶北/南侧，
+  // 上式单一 atan2 分支会跨过 180° 落到西沉的下降点（Descendant，dh/dt < 0）。
+  // 地平高度对恒星时的导数正比于 sin(λ)cos(ε)cos(θ) − cos(λ)sin(θ)：上升点必须正在东升（> 0）。
+  const candidateRad = degToRad(ascDeg);
+  const risingSlope =
+    Math.sin(candidateRad) * Math.cos(epsilon) * Math.cos(theta) -
+    Math.cos(candidateRad) * Math.sin(theta);
+  if (risingSlope < -1e-12) {
+    ascDeg = normalizeAngle(ascDeg + 180);
+  }
   const signIndex = Math.floor(ascDeg / 30);
   const signKey = ZODIAC_ORDER[signIndex] || 'aries';
 

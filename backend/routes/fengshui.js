@@ -2,6 +2,7 @@ import { logger } from '../config/logger.js';
 import express from 'express';
 
 import { normalizeGender, isValidCalendarDate } from '../utils/validation.js';
+import { getShanghaiWallClock } from '../utils/timezone.js';
 import { buildBazhaiChart, buildAlmanac, buildNameGrids } from '../services/fengshui.service.js';
 
 const router = express.Router();
@@ -60,14 +61,28 @@ router.post('/bazhai', (req, res) => {
 });
 
 router.get('/almanac', (req, res) => {
-  const now = new Date();
-  const y = Number.isInteger(Number(req.query.year)) ? Number(req.query.year) : now.getFullYear();
-  const m = Number.isInteger(Number(req.query.month))
-    ? Number(req.query.month)
-    : now.getMonth() + 1;
-  const d = Number.isInteger(Number(req.query.day)) ? Number(req.query.day) : now.getDate();
+  const shanghaiNow = getShanghaiWallClock();
+  const pickInt = (raw, fallback) => {
+    if (raw === undefined || raw === null || raw === '') return fallback;
+    const num = Number(raw);
+    return Number.isInteger(num) ? num : NaN;
+  };
+  const y = pickInt(req.query.year, shanghaiNow.year);
+  const m = pickInt(req.query.month, shanghaiNow.month);
+  const d = pickInt(req.query.day, shanghaiNow.day);
 
-  if (y < 1 || y > 9999 || m < 1 || m > 12 || d < 1 || d > 31 || !isValidCalendarDate(y, m, d)) {
+  if (
+    !Number.isInteger(y) ||
+    y < 1 ||
+    y > 9999 ||
+    !Number.isInteger(m) ||
+    m < 1 ||
+    m > 12 ||
+    !Number.isInteger(d) ||
+    d < 1 ||
+    d > 31 ||
+    !isValidCalendarDate(y, m, d)
+  ) {
     return fail(res, 'Invalid date.');
   }
 

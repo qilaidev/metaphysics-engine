@@ -78,7 +78,10 @@ const renderFiveElements = (fiveElements) => {
 const renderSolarTime = (chartTime) => {
   const solar = chartTime?.trueSolarTime;
   if (!solar || !solar.applied) {
-    return '真太阳时: 未校正（需要同时给 --location 和 --timezone），四柱按钟表时间排';
+    if (chartTime?.locationResolution?.status === 'disabled') {
+      return '真太阳时: 已显式关闭（--no-true-solar-time），四柱按钟表时间排';
+    }
+    return '真太阳时: 未校正（中国地点给 --location 即可，海外须兼给 --timezone），四柱按钟表时间排';
   }
   const place = solar.location?.name || '未知地点';
   const minutes = solar.correctionMinutes;
@@ -168,6 +171,13 @@ const ziweiCommand = defineCommand({
       type: 'number',
       summary: '流年公历年份（可选）。给了就附上该年流年命宫、流年四化、小限与所值大限',
     },
+    {
+      name: 'late-zi',
+      type: 'string',
+      choices: ['same-day', 'next-day'],
+      summary:
+        '晚子时（23:00–24:00）口径：same-day 夜子归当日农历（默认），next-day 按子初换入次日农历',
+    },
   ],
   examples: [
     {
@@ -181,6 +191,14 @@ const ziweiCommand = defineCommand({
   ],
   run: async ({ flags, out }) => {
     const body = buildBirthPayload(flags);
+    if (flags['late-zi'] !== undefined) {
+      if (!['same-day', 'next-day'].includes(flags['late-zi'])) {
+        throw usageError(`--late-zi 只接受 same-day / next-day，收到 "${flags['late-zi']}"`, {
+          next: 'bazi calc ziwei --birth 1990-05-20T23:30 --gender female --late-zi next-day --json',
+        });
+      }
+      body.lateZi = flags['late-zi'];
+    }
     if (flags.year !== undefined) {
       const year = Number(flags.year);
       if (!Number.isInteger(year) || year < 1 || year > 9999) {

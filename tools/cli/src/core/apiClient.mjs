@@ -248,6 +248,7 @@ export const buildBirthPayload = (flags, { requireGender = true } = {}) => {
   if (flags.location !== undefined) payload.birthLocation = flags.location;
   if (flags.timezone !== undefined) payload.timezone = flags.timezone;
   if (flags['tz-offset'] !== undefined) payload.timezoneOffsetMinutes = flags['tz-offset'];
+  if (flags['no-true-solar-time']) payload.trueSolarTime = false;
 
   return payload;
 };
@@ -278,14 +279,19 @@ export const BIRTH_FLAGS = [
     type: 'string',
     summary:
       '出生地，中英文皆可（"北京" / "Beijing"）或坐标 "30.27,120.15"。' +
-      '与 --timezone 同时给出时会改变排盘时刻（真太阳时），可能差一柱',
+      '中国地点缺省按 Asia/Shanghai 启用真太阳时；海外地点须同时给 --timezone',
   },
   {
     name: 'timezone',
     type: 'string',
-    summary: 'IANA 时区，如 Asia/Shanghai。缺了它真太阳时不会被算出来（即使给了 --location）',
+    summary: 'IANA 时区，如 Asia/Shanghai 或 America/New_York（海外地点做真太阳时与节气换算必填）',
   },
   { name: 'tz-offset', type: 'number', summary: '时区偏移分钟数，与 --timezone 二选一' },
+  {
+    name: 'no-true-solar-time',
+    type: 'boolean',
+    summary: '关闭真太阳时校正，即使给了 --location 也强制按输入钟表时间排盘',
+  },
   {
     name: 'timeout',
     type: 'number',

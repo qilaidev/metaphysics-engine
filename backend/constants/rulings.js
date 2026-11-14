@@ -144,13 +144,36 @@ export const BAZI_RULINGS = {
       '此前格局层对阴干也判羊刃，与本条及 shensha.js 的 YANGREN（只列五阳干）自相矛盾。',
     alternative: '阴干亦立刃（乙刃在寅或在辰，各家不一）',
   },
+  southernHemisphere: {
+    key: 'ecliptic-longitude-unchanged',
+    cn: '南半球月令仍按太阳黄经节气直取，真太阳时坐标附南半球标记',
+    note:
+      '南半球寒暑与北半球相反，命理界有「节气直取（太阳黄经不变）」与「对冲月建（寅转申）」两说；' +
+      '本引擎取主流直取派，不反转月柱与调候表，同时在 trueSolarTime.location.hemisphere 标注 south 供上层识别。',
+    alternative: '对冲月令派（南半球月建六冲对调）',
+    implemented: true,
+  },
 };
 
 /** 紫微斗数。 */
 export const ZIWEI_RULINGS = {
   module: 'ziwei',
   cn: '紫微斗数',
-  sharedKeys: ['lateZiDayRollover', 'solarTermPrecision', 'trueSolarTimeDefault'],
+  /**
+   * 紫微以农历正月初一换年、农历月日安星，从不看节气，故不挂 `solarTermPrecision`；
+   * 晚子时分派单独登记在本模块的 `lateZi`（默认夜子归当日农历，可选 `next-day` 切换子初换日）。
+   */
+  sharedKeys: ['trueSolarTimeDefault'],
+  lateZi: {
+    key: 'late-zi-same-lunar-day',
+    cn: '默认晚子时（23:00–24:00）农历月日仍归当日，时支取子；可传 lateZi: "next-day" 切换子初换日派',
+    note:
+      '斗数晚子时分「夜子归当日」与「子初换次日」两派：默认保留当日农历月日（向后兼容既有盘面）；' +
+      '三合/中州及 iztro 默认派以 23:00 入次日子时（农历年月日取次日），传 lateZi: "next-day" 即可切换，' +
+      '响应 school.rulings.lateZi 同步反映实际所用口径。',
+    alternative: '子初换日（传 lateZi: "next-day" 启用）',
+    implemented: true,
+  },
   leapMonth: {
     key: 'leap-to-base-month',
     cn: '闰月归本月',
@@ -646,7 +669,7 @@ export const RISING_RULINGS = {
   },
   input: {
     key: 'lat-lon-tz-required',
-    cn: '必须给出生时刻、经纬度、时区偏移',
+    cn: '必须给出生时刻、经纬度（|纬度| < 90°）、时区偏移；极圈内按东升地平象限校正',
   },
 };
 

@@ -14,6 +14,7 @@ import { BRANCHES_MAP } from '../constants/stems.js';
 import { STEMS } from '../constants/ganzhi.js';
 import { GUCHEN_GUASU } from '../constants/shensha.js';
 import { normalizeGender } from '../utils/validation.js';
+import { resolveDayForHour } from '../utils/civilDate.js';
 import { withSchool } from '../constants/rulings.js';
 import { getFiveElementBureau } from './ganzhi.service.js';
 import {
@@ -219,16 +220,36 @@ export const calculateMinorPeriodIndex = (yearBranch, gender, age) => {
   return normalizeIndex(branchIndexOf(start) + direction * (age - 1));
 };
 
+export const ZIWEI_LATE_ZI_MODES = ['same-day', 'next-day'];
+
 export const calculateZiweiChart = (data) => {
   const { birthYear, birthMonth, birthDay, birthHour } = data;
+  const lateZiMode = data.lateZi === 'next-day' ? 'next-day' : 'same-day';
   // 未传性别时仍可排出星盘结构（大限/小限按女命顺逆占位，调用方应显式传 gender）；
   // 传了但非法则拒绝，避免「男」被静默当女。
   const hasGenderInput = data.gender !== undefined && data.gender !== null && data.gender !== '';
   const gender = hasGenderInput ? normalizeGender(data.gender) : null;
   if (hasGenderInput && !gender) return null;
-  const solar = Solar.fromYmdHms(birthYear, birthMonth, birthDay, birthHour || 0, 0, 0);
+
+  // 晚子时（23:00–24:00）口径：默认 same-day 保留当日农历月日；
+  // 显式传 lateZi: 'next-day' 时按子初换日，23 点归入次日子时（农历年月日随之取次日）。
+  const effectiveHour = Number(birthHour) || 0;
+  const effectiveCivil =
+    lateZiMode === 'next-day' && effectiveHour >= 23
+      ? resolveDayForHour(birthYear, birthMonth, birthDay, effectiveHour)
+      : { year: birthYear, month: birthMonth, day: birthDay };
+  const solar = Solar.fromYmdHms(
+    effectiveCivil.year,
+    effectiveCivil.month,
+    effectiveCivil.day,
+    lateZiMode === 'next-day' && effectiveHour >= 23 ? 0 : effectiveHour,
+    0,
+    0
+  );
   const lunar = solar.getLunar();
-  const eightChar = lunar.getEightChar();
+  const eightChar = Solar.fromYmdHms(birthYear, birthMonth, birthDay, effectiveHour, 0, 0)
+    .getLunar()
+    .getEightChar();
 
   // lunar-javascript 用**负数月份**表示闰月：闰二月 = -2。这个约定有两个后果，
   // 都必须显式处理，否则闰月出生的盘会静默算错：
@@ -521,8 +542,9 @@ export const calculateZiweiChart = (data) => {
     period.transformations = target.palaceTransformations || [];
   });
 
-  return withSchool('ziwei', {
+  const result = withSchool('ziwei', {
     gender: gender || null,
+    lateZi: lateZiMode,
     lunar: {
       year: lunarYear,
       month: lunarMonth,
@@ -574,6 +596,21 @@ export const calculateZiweiChart = (data) => {
     fourTransformations,
     palaces,
   });
+
+  if (lateZiMode === 'next-day' && result?.school?.rulings?.lateZi) {
+    result.school = {
+      ...result.school,
+      rulings: {
+        ...result.school.rulings,
+        lateZi: {
+          key: 'late-zi-next-lunar-day',
+          cn: '晚子时（23:00–24:00）子初换日，农历年月日按次日取',
+        },
+      },
+    };
+  }
+
+  return result;
 };
 
 /**

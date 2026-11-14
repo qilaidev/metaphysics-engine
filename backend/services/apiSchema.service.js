@@ -132,17 +132,23 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
         type: 'object',
         nullable: true,
         description:
-          '真太阳时校正结果。只有同时解析出经度（来自 birthLocation）和时区偏移时才会生成；' +
+          '真太阳时校正结果。只有同时解析出经度（来自 birthLocation）和时区偏移（中国地点缺省补 Asia/Shanghai）时才会生成；' +
           '否则整个字段为 null —— 不会静默按 0 处理。',
         properties: {
           applied: { type: 'boolean' },
-          correctionMinutes: { type: 'number', description: '相对钟表时间的偏移分钟数' },
-          correctedIso: { type: 'string', format: 'date-time', nullable: true },
+          correctionMinutes: { type: 'number', description: '相对输入钟表时间的总偏移分钟数' },
+          longitudeCorrection: { type: 'number', description: '经度差校正分钟数' },
+          eotCorrection: { type: 'number', description: '均时差校正分钟数' },
+          dstCorrection: { type: 'number', description: '1986–1991 中国夏令时归一分钟数' },
+          timezoneDefaulted: { type: 'string', nullable: true },
+          clockTime: { type: 'object', description: '校正前的输入墙钟时刻' },
           location: {
             type: 'object',
             properties: {
               name: { type: 'string', nullable: true },
               cn: { type: 'string', nullable: true, description: '中文名，坐标串输入时为 null' },
+              region: { type: 'string', nullable: true },
+              hemisphere: { type: 'string', nullable: true, enum: ['north', 'south', null] },
               latitude: { type: 'number' },
               longitude: { type: 'number' },
             },
@@ -203,7 +209,13 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
           timezone: { type: 'string', example: 'Asia/Shanghai' },
           timezoneOffsetMinutes: {
             type: 'integer',
+            minimum: -840,
+            maximum: 840,
             description: '给了就优先于 timezone，用于无法解析 IANA 时区名的调用方。',
+          },
+          trueSolarTime: {
+            type: 'boolean',
+            description: '传 false 显式关闭真太阳时校正，强制按输入钟表时间排盘。',
           },
         },
       },
@@ -566,6 +578,13 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
                   timezone: { type: 'string', example: 'Asia/Shanghai' },
                   timezoneOffsetMinutes: { type: 'integer', nullable: true },
                   trueSolarTime: { type: 'boolean', description: '传 false 关闭真太阳时' },
+                  lateZi: {
+                    type: 'string',
+                    enum: ['same-day', 'next-day'],
+                    default: 'same-day',
+                    description:
+                      '晚子时（23:00–24:00）口径：same-day 夜子归当日农历（默认），next-day 按子初换入次日农历。',
+                  },
                   flowYear: {
                     type: 'integer',
                     description:
@@ -1229,7 +1248,14 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
                     maximum: 840,
                     example: 480,
                   },
-                  latitude: { type: 'number', minimum: -90, maximum: 90 },
+                  latitude: {
+                    type: 'number',
+                    minimum: -90,
+                    maximum: 90,
+                    exclusiveMinimum: true,
+                    exclusiveMaximum: true,
+                    description: '地理纬度（不含南北极点 ±90°）',
+                  },
                   longitude: { type: 'number', minimum: -180, maximum: 180 },
                 },
               },

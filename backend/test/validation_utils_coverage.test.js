@@ -3,10 +3,6 @@ import assert from 'node:assert/strict';
 
 import {
   isUrlTooLong,
-  parseIdParam,
-  sanitizeQueryParam,
-  sanitizeNextPath,
-  isLocalUrl,
   isWhitespaceOnly,
   isValidCalendarDate,
   validateBaziInput,
@@ -24,37 +20,6 @@ describe('validation utils coverage', () => {
       if (prev === undefined) delete process.env.MAX_URL_LENGTH;
       else process.env.MAX_URL_LENGTH = prev;
     }
-  });
-
-  it('parseIdParam parses positive integers only', () => {
-    assert.equal(parseIdParam(null), null);
-    assert.equal(parseIdParam('0'), null);
-    assert.equal(parseIdParam('-1'), null);
-    assert.equal(parseIdParam('abc'), null);
-    assert.equal(parseIdParam('12'), 12);
-  });
-
-  it('sanitizeQueryParam trims strings', () => {
-    assert.equal(sanitizeQueryParam(null), '');
-    assert.equal(sanitizeQueryParam('  hi  '), 'hi');
-  });
-
-  it('sanitizeNextPath enforces local paths', () => {
-    assert.equal(sanitizeNextPath(null), '/profile');
-    assert.equal(sanitizeNextPath(''), '/profile');
-    assert.equal(sanitizeNextPath('  '), '/profile');
-    assert.equal(sanitizeNextPath('nope'), '/profile');
-    assert.equal(sanitizeNextPath('http://evil.com'), '/profile');
-    assert.equal(sanitizeNextPath('/safe'), '/safe');
-  });
-
-  it('isLocalUrl detects localhost and handles invalid urls', () => {
-    assert.equal(isLocalUrl(null), false);
-    assert.equal(isLocalUrl('not a url'), false);
-    assert.equal(isLocalUrl('http://localhost:3000'), true);
-    assert.equal(isLocalUrl('http://127.0.0.1:3000'), true);
-    assert.equal(isLocalUrl('http://127.0.0.9:3000'), true);
-    assert.equal(isLocalUrl('https://example.com'), false);
   });
 
   it('isWhitespaceOnly works', () => {

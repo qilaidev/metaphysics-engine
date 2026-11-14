@@ -3,27 +3,39 @@ import express from 'express';
 
 import { castQimenChart } from '../services/qimen.service.js';
 import { isValidCalendarDate } from '../utils/validation.js';
+import { getShanghaiWallClock } from '../utils/timezone.js';
 
 const router = express.Router();
 
+const pickIntOrDefault = (raw, fallback) => {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const num = Number(raw);
+  return Number.isInteger(num) ? num : NaN;
+};
+
 router.post('/chart', (req, res) => {
   const { year, month, day, hour, minute } = req.body || {};
-  const now = new Date();
-  const y = Number.isInteger(Number(year)) ? Number(year) : now.getFullYear();
-  const m = Number.isInteger(Number(month)) ? Number(month) : now.getMonth() + 1;
-  const d = Number.isInteger(Number(day)) ? Number(day) : now.getDate();
-  const h = Number.isInteger(Number(hour)) ? Number(hour) : now.getHours();
-  const mi = Number.isInteger(Number(minute)) ? Number(minute) : 0;
+  const shanghaiNow = getShanghaiWallClock();
+  const y = pickIntOrDefault(year, shanghaiNow.year);
+  const m = pickIntOrDefault(month, shanghaiNow.month);
+  const d = pickIntOrDefault(day, shanghaiNow.day);
+  const h = pickIntOrDefault(hour, shanghaiNow.hour);
+  const mi = pickIntOrDefault(minute, 0);
 
   if (
+    !Number.isInteger(y) ||
     y < 1 ||
     y > 9999 ||
+    !Number.isInteger(m) ||
     m < 1 ||
     m > 12 ||
+    !Number.isInteger(d) ||
     d < 1 ||
     d > 31 ||
+    !Number.isInteger(h) ||
     h < 0 ||
     h > 23 ||
+    !Number.isInteger(mi) ||
     mi < 0 ||
     mi > 59 ||
     !isValidCalendarDate(y, m, d)

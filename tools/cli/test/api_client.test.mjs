@@ -282,3 +282,32 @@ test('文本模式与 json 模式的退出码一致', async () => {
     await engine.close();
   }
 });
+
+test('--no-true-solar-time 与 --late-zi 能正确透传进请求负载', async () => {
+  const baziDry = await runBaziJson([
+    ...CALC_ARGS,
+    '--location',
+    'Beijing',
+    '--no-true-solar-time',
+    '--dry-run',
+  ]);
+  assert.equal(baziDry.code, 0);
+  assert.equal(baziDry.payload.data.wouldRequest.body.trueSolarTime, false);
+  assert.equal(baziDry.payload.data.wouldRequest.body.birthLocation, 'Beijing');
+
+  const ziweiDry = await runBaziJson([
+    'calc',
+    'ziwei',
+    '--birth',
+    '2024-05-20T23:30',
+    '--gender',
+    'female',
+    '--late-zi',
+    'next-day',
+    '--no-true-solar-time',
+    '--dry-run',
+  ]);
+  assert.equal(ziweiDry.code, 0);
+  assert.equal(ziweiDry.payload.data.wouldRequest.body.lateZi, 'next-day');
+  assert.equal(ziweiDry.payload.data.wouldRequest.body.trueSolarTime, false);
+});

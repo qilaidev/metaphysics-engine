@@ -1,5 +1,6 @@
 import { ZODIAC_PERIODS, ZODIAC_SIGNS } from '../constants/zodiac.js';
 import { withSchool } from '../constants/rulings.js';
+import { isValidCalendarDate } from '../utils/validation.js';
 import {
   buildHoroscope,
   buildZodiacCompatibility,
@@ -60,21 +61,22 @@ export const postZodiacRising = (req, res) => {
     return res.status(400).json({ error: 'Birth date and time are required.' });
   }
 
-  const [birthYear, birthMonth, birthDay] = birthDate.split('-').map(Number);
-  const [birthHour, birthMinute] = birthTime.split(':').map(Number);
+  const dateParts = birthDate.trim().split('-');
+  const timeParts = birthTime.trim().split(':');
+  const [birthYear, birthMonth, birthDay] = dateParts.map(Number);
+  const [birthHour, birthMinute] = timeParts.map(Number);
 
-  const dateCandidate = new Date(Date.UTC(birthYear, birthMonth - 1, birthDay));
   const dateValid =
-    Number.isFinite(birthYear) &&
-    Number.isFinite(birthMonth) &&
-    Number.isFinite(birthDay) &&
-    dateCandidate.getUTCFullYear() === birthYear &&
-    dateCandidate.getUTCMonth() === birthMonth - 1 &&
-    dateCandidate.getUTCDate() === birthDay;
+    dateParts.length === 3 &&
+    birthYear >= 1 &&
+    birthYear <= 9999 &&
+    isValidCalendarDate(birthYear, birthMonth, birthDay);
 
   const timeValid =
-    Number.isFinite(birthHour) &&
-    Number.isFinite(birthMinute) &&
+    timeParts.length >= 2 &&
+    timeParts.length <= 3 &&
+    Number.isInteger(birthHour) &&
+    Number.isInteger(birthMinute) &&
     birthHour >= 0 &&
     birthHour <= 23 &&
     birthMinute >= 0 &&
@@ -82,15 +84,24 @@ export const postZodiacRising = (req, res) => {
 
   const offsetMinutes = Number(timezoneOffsetMinutes);
   const offsetValid =
-    Number.isFinite(offsetMinutes) && offsetMinutes >= -840 && offsetMinutes <= 840;
+    timezoneOffsetMinutes !== null &&
+    timezoneOffsetMinutes !== '' &&
+    Number.isInteger(offsetMinutes) &&
+    offsetMinutes >= -840 &&
+    offsetMinutes <= 840;
 
   const lat = Number(latitude);
   const lon = Number(longitude);
+  // 地理极点（±90°）地平圈与天赤道平行，星体不升不落，上升点在几何上无定义
   const locationValid =
+    latitude !== null &&
+    latitude !== '' &&
+    longitude !== null &&
+    longitude !== '' &&
     Number.isFinite(lat) &&
     Number.isFinite(lon) &&
-    lat >= -90 &&
-    lat <= 90 &&
+    lat > -90 &&
+    lat < 90 &&
     lon >= -180 &&
     lon <= 180;
 

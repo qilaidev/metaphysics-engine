@@ -4,11 +4,18 @@ import { Solar } from 'lunar-javascript';
 
 import { buildLiuyaoChart } from '../services/liuyao.service.js';
 import { isValidCalendarDate } from '../utils/validation.js';
+import { getShanghaiWallClock } from '../utils/timezone.js';
 
 const router = express.Router();
 
+const pickIntOrDefault = (raw, fallback) => {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const num = Number(raw);
+  return Number.isInteger(num) ? num : NaN;
+};
+
 /**
- * 起卦日的干支与月建。六爻断卦离不开月建日辰 —— 不给日期就取当日，
+ * 起卦日的干支与月建。六爻断卦离不开月建日辰 —— 不给日期就取东八区当日，
  * 但那样结果不可复现，所以响应里会原样回显所用日期。
  *
  * 给了 hour 时：23 点按子初换日取日干支；月建走节气精确到时
@@ -16,17 +23,28 @@ const router = express.Router();
  */
 const resolveCastDate = (body) => {
   const { year, month, day, hour } = body || {};
-  const now = new Date();
-  const y = Number.isInteger(Number(year)) ? Number(year) : now.getFullYear();
-  const m = Number.isInteger(Number(month)) ? Number(month) : now.getMonth() + 1;
-  const d = Number.isInteger(Number(day)) ? Number(day) : now.getDate();
+  const shanghaiNow = getShanghaiWallClock();
+  const y = pickIntOrDefault(year, shanghaiNow.year);
+  const m = pickIntOrDefault(month, shanghaiNow.month);
+  const d = pickIntOrDefault(day, shanghaiNow.day);
   const hourGiven = hour !== undefined && hour !== null && hour !== '';
   // 给了 hour 就必须是 0..23 的整数：此前 23.5 这类值被静默当作「没给」按正午排
   if (hourGiven && !Number.isInteger(Number(hour))) return null;
   const hasHour = hourGiven;
   const h = hasHour ? Number(hour) : 12;
 
-  if (m < 1 || m > 12 || d < 1 || d > 31 || y < 1 || y > 9999) return null;
+  if (
+    !Number.isInteger(y) ||
+    !Number.isInteger(m) ||
+    !Number.isInteger(d) ||
+    m < 1 ||
+    m > 12 ||
+    d < 1 ||
+    d > 31 ||
+    y < 1 ||
+    y > 9999
+  )
+    return null;
   // 2 月 30 日这类不存在的日期此前被 lunar-javascript 静默顺延，castDate 却回显原日期
   if (!isValidCalendarDate(y, m, d)) return null;
   if (hasHour && (h < 0 || h > 23)) return null;
