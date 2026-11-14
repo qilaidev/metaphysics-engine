@@ -7,7 +7,6 @@ import {
   performCalculation,
   hasFullBaziResult,
   getBaziCalculation,
-  buildImportRecord,
   STEMS_MAP,
 } from '../services/calculations.service.js';
 
@@ -75,25 +74,5 @@ describe('Calculations Service V2 Coverage', () => {
     const data = { birthYear: 1990, birthMonth: 1, birthDay: 1, birthHour: 12, gender: 'male' };
     const res = await getBaziCalculation(data, { bypassCache: true }); // Bypss cache
     assert.ok(res.pillars);
-  });
-
-  it('buildImportRecord basic', async () => {
-    const raw = {
-      birthYear: 1990,
-      birthMonth: 1,
-      birthDay: 1,
-      birthHour: 12,
-      gender: 'male',
-      timezoneOffsetMinutes: 480,
-    };
-    const rec = await buildImportRecord(raw, 1);
-    assert.ok(rec);
-    assert.equal(rec.userId, 1);
-    assert.ok(rec.pillars); // Should calculate if missing
-  });
-
-  it('buildImportRecord with missing required fields returns null', async () => {
-    assert.equal(await buildImportRecord({}, 1), null);
-    assert.equal(await buildImportRecord({ birthYear: 1990 }, 1), null);
   });
 });

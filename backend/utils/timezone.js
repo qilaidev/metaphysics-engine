@@ -121,10 +121,43 @@ const buildBirthTimeMeta = ({
   };
 };
 
+/**
+ * 提取任意瞬时在东八区（Asia/Shanghai）的墙钟年月日时分秒。
+ *
+ * 奇门、六壬、六爻、梅花时间起卦、黄历与流日的节气表与日辰规则全部锚定东八区语义；
+ * 容器环境通常为 TZ=UTC，若直接调 new Date().getFullYear()/getHours()，缺省「当前时刻」
+ * 会整体偏离北京标准时 8 小时（跨 4 个时辰甚至错日）。统一走这里取东八区墙钟。
+ */
+const getShanghaiWallClock = (date = new Date()) => {
+  const dtf = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+  const values = {};
+  dtf.formatToParts(date).forEach((part) => {
+    if (part.type !== 'literal') values[part.type] = part.value;
+  });
+  return {
+    year: Number(values.year),
+    month: Number(values.month),
+    day: Number(values.day),
+    hour: Number(values.hour) % 24,
+    minute: Number(values.minute),
+    second: Number(values.second),
+  };
+};
+
 export {
   formatTimezoneOffset,
   parseTimezoneOffsetMinutes,
   getOffsetMinutesFromTimeZone,
   resolveZoneOffsetForWallClock,
   buildBirthTimeMeta,
+  getShanghaiWallClock,
 };

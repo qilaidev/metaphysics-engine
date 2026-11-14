@@ -1,4 +1,9 @@
 import { getBaziCacheConfig } from '../config/app.js';
+import {
+  resolveLocationCoordinates,
+  isChinaLocation,
+  DEFAULT_CHINA_TIMEZONE,
+} from './solarTime.service.js';
 
 const ELEMENTS = ['Wood', 'Fire', 'Earth', 'Metal', 'Water'];
 const getCacheConfig = () => getBaziCacheConfig();
@@ -41,17 +46,32 @@ export const buildBaziCacheKey = (data) => {
 
   // 真太阳时会按出生地经度与分钟改写时柱，这些因子必须进键，否则「同年月日时不同出生地」
   // 会互相命中对方的盘。只有在因子确实存在时才追加后缀，保持无地点请求的键与历史一致。
+  // 出生地归一到解析后的经纬度（及中国地点缺省的 Asia/Shanghai 时区），使 "北京" / "Beijing" /
+  // "北京市" 命中同一条缓存，避免同坐标多别名碎片化。
   const birthMinute = coerceInt(data.birthMinute);
   const timezoneOffsetMinutes = coerceInt(data.timezoneOffsetMinutes);
-  const birthLocation =
-    typeof data.birthLocation === 'string' ? data.birthLocation.trim().toLowerCase() : '';
+  const rawLocation = typeof data.birthLocation === 'string' ? data.birthLocation.trim() : '';
+  let timezone = typeof data.timezone === 'string' ? data.timezone.trim() : '';
+
+  let locationToken = '';
+  if (rawLocation && data.trueSolarTime !== false) {
+    const resolved = resolveLocationCoordinates(rawLocation);
+    if (resolved) {
+      locationToken = `loc:${resolved.latitude.toFixed(4)},${resolved.longitude.toFixed(4)}`;
+      if (!timezone && timezoneOffsetMinutes === null && isChinaLocation(resolved)) {
+        timezone = DEFAULT_CHINA_TIMEZONE;
+      }
+    } else {
+      locationToken = 'loc:unresolved';
+    }
+  }
 
   const suffix = [];
   if (birthMinute) suffix.push(`m${birthMinute}`);
-  if (birthLocation) suffix.push(`loc:${birthLocation}`);
+  if (locationToken) suffix.push(locationToken);
   if (timezoneOffsetMinutes !== null) suffix.push(`tz${timezoneOffsetMinutes}`);
-  if (typeof data.timezone === 'string' && data.timezone.trim()) {
-    suffix.push(`tzn:${data.timezone.trim()}`);
+  if (timezone) {
+    suffix.push(`tzn:${timezone}`);
   }
   if (data.trueSolarTime === false) suffix.push('nots');
 

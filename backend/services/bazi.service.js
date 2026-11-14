@@ -583,7 +583,7 @@ export const determineMonthlyStructure = (pillars) => {
  * 首位为主用、其余为辅用。`present` 标出该用神在四柱天干里是否已现，
  * 已现者为「有」、未现者要看大运流年补 —— 这个判断调用方常要，故一并给出。
  */
-export const determineTiaohou = (pillars) => {
+export const determineTiaohou = (pillars, { hemisphere = null } = {}) => {
   const dayMasterStem = pillars?.day?.charStem;
   const monthBranch = pillars?.month?.charBranch;
   const stems = TIAOHOU[dayMasterStem]?.[monthBranch];
@@ -596,7 +596,7 @@ export const determineTiaohou = (pillars) => {
     getHiddenStems(pillars[position]?.charBranch).map((entry) => entry.stem)
   );
 
-  return {
+  const result = {
     method: 'tiaohou',
     methodCn: '调候法（穷通宝鉴）',
     source: '《穷通宝鉴》调候用神速查表（各刊本互有出入，见 constants/geju.js）',
@@ -612,6 +612,14 @@ export const determineTiaohou = (pillars) => {
       hidden: hiddenAll.includes(stem),
     })),
   };
+
+  if (hemisphere === 'south') {
+    result.hemisphere = 'south';
+    result.seasonalNote =
+      '出生地在南半球：月令按天道太阳黄经定（见 school.rulings.southernHemisphere），当地实际寒暑与《穷通宝鉴》北半球表相反，取调候时须参当地实令。';
+  }
+
+  return result;
 };
 
 const groupShenshaFor = (branch, field) => {
@@ -747,7 +755,7 @@ export const buildKeyPoints = (pillars) => {
  * 完整的八字分析：在四柱之上叠加藏干、旺衰、用神、神煞、刑冲、空亡。
  * 返回结构是新增的，不动 performCalculation 原有的 pillars/fiveElements/tenGods/luckCycles。
  */
-export const analyzeChart = (pillars) => {
+export const analyzeChart = (pillars, options = {}) => {
   const dayMasterStem = pillars?.day?.charStem;
   if (!dayMasterStem) return null;
 
@@ -772,7 +780,7 @@ export const analyzeChart = (pillars) => {
      */
     specialPattern,
     /** 调候与扶抑并列。中和局时扶抑给不出答案，看这一项。 */
-    tiaohou: determineTiaohou(pillars),
+    tiaohou: determineTiaohou(pillars, options),
     /** 月令格局：结构事实 + 按选定口径推出的格。 */
     monthlyStructure: determineMonthlyStructure(pillars),
     shensha: detectShensha(pillars),

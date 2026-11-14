@@ -120,4 +120,80 @@ describe('缓存键区分排盘因子', () => {
     const payload = { ...BASE, ...FAR_WEST };
     assert.equal(buildBaziCacheKey(payload), buildBaziCacheKey({ ...payload }));
   });
+
+  it('同城市中英文别名与隐式中国时区归一到同一缓存键', () => {
+    const cn = buildBaziCacheKey({ ...BASE, birthLocation: '北京' });
+    const en = buildBaziCacheKey({ ...BASE, birthLocation: 'Beijing' });
+    const explicitTz = buildBaziCacheKey({
+      ...BASE,
+      birthLocation: '北京市',
+      timezone: 'Asia/Shanghai',
+    });
+    assert.equal(cn, en);
+    assert.equal(cn, explicitTz);
+  });
+});
+
+describe('真太阳时与节气绝对物理瞬时解耦（立春三地同瞬时对账）', () => {
+  it('2024 立春后 63 分钟同一物理瞬时：上海、乌鲁木齐、纽约年月柱与起运严格一致，日时柱各随当地真太阳时', () => {
+    // 2024 立春交节：北京时间 2024-02-04 16:27（08:27 UTC）。
+    // 取同一绝对物理瞬时 09:30 UTC = 北京时间 17:30 = 纽约 EST 04:30（立春后 63 分钟）：
+    // 乌鲁木齐当地真太阳时约 15:06（数字上早于 16:27），若误拿当地真太阳时比对东八区节气表，
+    // 会把已过立春的甲辰年丙寅月错判回癸卯年乙丑月，且男命大运顺逆整盘翻转！
+    const shanghai = performCalculation({
+      birthYear: 2024,
+      birthMonth: 2,
+      birthDay: 4,
+      birthHour: 17,
+      birthMinute: 30,
+      gender: 'male',
+      birthLocation: '上海',
+    });
+    const urumqi = performCalculation({
+      birthYear: 2024,
+      birthMonth: 2,
+      birthDay: 4,
+      birthHour: 17,
+      birthMinute: 30,
+      gender: 'male',
+      birthLocation: '乌鲁木齐',
+    });
+    const newYork = performCalculation({
+      birthYear: 2024,
+      birthMonth: 2,
+      birthDay: 4,
+      birthHour: 4,
+      birthMinute: 30,
+      gender: 'male',
+      birthLocation: 'New York',
+      timezone: 'America/New_York',
+    });
+
+    for (const [label, chart] of [
+      ['上海', shanghai],
+      ['乌鲁木齐', urumqi],
+      ['纽约', newYork],
+    ]) {
+      assert.equal(chart.pillars.year.charStem + chart.pillars.year.charBranch, '甲辰', label);
+      assert.equal(chart.pillars.month.charStem + chart.pillars.month.charBranch, '丙寅', label);
+      assert.deepEqual(
+        chart.chartTime.termReference,
+        { year: 2024, month: 2, day: 4, hour: 17, minute: 30 },
+        `${label} 的节气参照时刻必须恒为 17:30 北京标准时`
+      );
+      assert.equal(chart.luckCycles[0].ganZhi, '丁卯', `${label} 阳男甲辰年必须顺排丁卯大运`);
+    }
+
+    assert.deepEqual(
+      urumqi.luckStart,
+      shanghai.luckStart,
+      '同一绝对瞬时距下一节气时长必须完全相等'
+    );
+    assert.deepEqual(newYork.luckStart, shanghai.luckStart);
+
+    // 当地时辰各按当地太阳位置：上海酉时、乌鲁木齐申时、纽约寅时
+    assert.equal(shanghai.pillars.hour.charBranch, '酉');
+    assert.equal(urumqi.pillars.hour.charBranch, '申');
+    assert.equal(newYork.pillars.hour.charBranch, '寅');
+  });
 });

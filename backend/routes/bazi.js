@@ -1,69 +1,29 @@
 import { logger } from '../config/logger.js';
 import express from 'express';
-import { getBaziCalculation, hasFullBaziResult } from '../services/calculations.service.js';
-import { buildBaziCacheKey, getCachedBaziCalculationAsync } from '../services/cache.service.js';
+import {
+  getBaziCalculation,
+  getBaziCalculationWithMeta,
+  resolveChartTime,
+} from '../services/calculations.service.js';
 import { validateBaziInput } from '../utils/validation.js';
 import { generateAIContent, resolveAiProvider, buildBaziPrompt } from '../services/ai.service.js';
 import { createAiGuard, resolveClientKey } from '../lib/concurrency.js';
-import { buildBirthTimeMeta } from '../utils/timezone.js';
-import {
-  resolveLocationCoordinates,
-  describeLocationResolution,
-  computeTrueSolarTime,
-} from '../services/solarTime.service.js';
 
 const router = express.Router();
 const aiGuard = createAiGuard();
 const AI_CONCURRENCY_ERROR = 'AI request already in progress. Please wait.';
 
-const buildTimeMetaForPayload = (payload) => {
-  const meta = buildBirthTimeMeta({
-    birthYear: payload?.birthYear,
-    birthMonth: payload?.birthMonth,
-    birthDay: payload?.birthDay,
-    birthHour: payload?.birthHour,
-    birthMinute: payload?.birthMinute,
-    timezone: payload?.timezone,
-    timezoneOffsetMinutes: payload?.timezoneOffsetMinutes,
-  });
-
-  const location = resolveLocationCoordinates(payload?.birthLocation);
-  const trueSolarCalc =
-    location && Number.isFinite(meta?.timezoneOffsetMinutes)
-      ? computeTrueSolarTime({
-          birthYear: payload?.birthYear,
-          birthMonth: payload?.birthMonth,
-          birthDay: payload?.birthDay,
-          birthHour: payload?.birthHour,
-          birthMinute: payload?.birthMinute,
-          timezoneOffsetMinutes: meta.timezoneOffsetMinutes,
-          longitude: location.longitude,
-        })
-      : null;
-
-  const trueSolarTime = trueSolarCalc
-    ? {
-        applied: true,
-        correctionMinutes: trueSolarCalc.correctionMinutes,
-        correctedIso: trueSolarCalc.correctedDate?.toISOString?.() || null,
-        location: {
-          name:
-            location?.name ||
-            (typeof payload?.birthLocation === 'string' ? payload.birthLocation.trim() : null),
-          cn: location?.cn ?? null,
-          latitude: location.latitude,
-          longitude: location.longitude,
-        },
-      }
-    : null;
-
-  const locationResolution = describeLocationResolution({
-    ...payload,
-    timezoneOffsetMinutes: meta?.timezoneOffsetMinutes ?? null,
-  });
+/**
+ * 统一从 `resolveChartTime` 单一真源投影顶层与 `chartTime` 时间元数据，
+ * 杜绝路由层另起一套不认中国默认时区、不认夏令时归一、无视 `trueSolarTime: false` 的重复拼装，
+ * 同时保证同经纬度多别名（"北京" / "Beijing"）共享缓存条目时仍准确回显本次调用的原始 `input`。
+ */
+const projectBaziResponse = (result, payload) => {
+  const resolvedTime = resolveChartTime(payload);
+  const { locationResolution } = resolvedTime;
 
   // 填了出生地却没能校正，会静默改变排盘口径（退回钟表时间），而调用方不一定去看
-  // 响应里的诊断字段。记一条 warn，让「这个城市我们其实不认识」「这个调用一直缺时区」
+  // 响应里的诊断字段。记一条 warn，让「这个城市我们其实不认识」「海外地点缺时区」
   // 在运维侧也能被发现 —— 前者补进城市表，后者是调用方该修的。
   if (['unresolved', 'no-timezone'].includes(locationResolution.status)) {
     logger.warn(
@@ -72,7 +32,29 @@ const buildTimeMetaForPayload = (payload) => {
     );
   }
 
-  return { ...meta, trueSolarTime, locationResolution };
+  return {
+    ...result,
+    chartTime: {
+      used: {
+        year: resolvedTime.year,
+        month: resolvedTime.month,
+        day: resolvedTime.day,
+        hour: resolvedTime.hour,
+        minute: resolvedTime.minute,
+      },
+      termReference: resolvedTime.termReference || null,
+      dstNormalized: resolvedTime.dstNormalized || null,
+      trueSolarTime: resolvedTime.trueSolarTime,
+      locationResolution,
+    },
+    ...(resolvedTime.birthMeta || {
+      timezoneOffsetMinutes: null,
+      birthTimestamp: null,
+      birthIso: null,
+    }),
+    trueSolarTime: resolvedTime.trueSolarTime,
+    locationResolution,
+  };
 };
 
 router.post('/calculate', async (req, res) => {
@@ -83,30 +65,20 @@ router.post('/calculate', async (req, res) => {
     });
   }
 
-  const timeMeta = buildTimeMetaForPayload(validation.payload);
-
   try {
-    const cacheKey = buildBaziCacheKey(validation.payload);
+    const { result, cacheHit, cacheKey } = await getBaziCalculationWithMeta(validation.payload);
     if (cacheKey) {
-      const cached = await getCachedBaziCalculationAsync(cacheKey);
-      if (cached && hasFullBaziResult(cached)) {
-        res.set('x-bazi-cache', 'hit');
-        return res.json({ ...cached, ...timeMeta });
-      }
+      res.set('x-bazi-cache', cacheHit ? 'hit' : 'miss');
     }
-    const result = await getBaziCalculation(validation.payload, { bypassCache: true });
-    if (cacheKey) {
-      res.set('x-bazi-cache', 'miss');
-    }
-    res.json({ ...result, ...timeMeta });
+    return res.json(projectBaziResponse(result, validation.payload));
   } catch (error) {
     logger.error({ err: error, requestId: req.id }, 'Bazi calculation failed');
-    res.status(500).json({ error: 'Calculation error' });
+    return res.status(500).json({ error: 'Calculation error' });
   }
 });
 
 router.post('/ai-interpret', async (req, res) => {
-  const { pillars, fiveElements, tenGods, strength } = req.body;
+  const { pillars, fiveElements, tenGods, strength, analysis } = req.body;
   if (!pillars) return res.status(400).json({ error: 'Bazi data required' });
 
   let provider = null;
@@ -122,6 +94,7 @@ router.post('/ai-interpret', async (req, res) => {
     tenGods,
     luckCycles: req.body.luckCycles,
     strength,
+    analysis,
   });
 
   const release = await aiGuard.acquire(resolveClientKey(req));
@@ -149,8 +122,6 @@ router.post('/full-analysis', async (req, res) => {
     });
   }
 
-  const timeMeta = buildTimeMetaForPayload(validation.payload);
-
   let provider = null;
   try {
     provider = resolveAiProvider(req.body?.provider);
@@ -160,12 +131,13 @@ router.post('/full-analysis', async (req, res) => {
 
   try {
     const calculation = await getBaziCalculation(validation.payload);
-    const enrichedCalculation = { ...calculation, ...timeMeta };
+    const enrichedCalculation = projectBaziResponse(calculation, validation.payload);
     const { system, user, fallback } = buildBaziPrompt({
       pillars: enrichedCalculation.pillars,
       fiveElements: enrichedCalculation.fiveElements,
       tenGods: enrichedCalculation.tenGods,
       luckCycles: enrichedCalculation.luckCycles,
+      analysis: enrichedCalculation.analysis,
     });
 
     const release = await aiGuard.acquire(resolveClientKey(req));

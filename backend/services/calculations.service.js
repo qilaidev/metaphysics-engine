@@ -14,16 +14,11 @@ import { STEMS_MAP, BRANCHES_MAP, ELEMENTS } from '../constants/stems.js';
 import { withSchool } from '../constants/rulings.js';
 import { normalizeGender } from '../utils/validation.js';
 import { createInFlightDeduper } from '../lib/concurrency.js';
-import {
-  parseTimezoneOffsetMinutes,
-  formatTimezoneOffset,
-  buildBirthTimeMeta,
-} from '../utils/timezone.js';
+import { buildBirthTimeMeta, getShanghaiWallClock } from '../utils/timezone.js';
 import {
   buildBaziCacheKey,
   getCachedBaziCalculationAsync,
   setBaziCacheEntry,
-  primeBaziCalculationCache,
 } from './cache.service.js';
 import { analyzeChart, getTenGod } from './bazi.service.js';
 import { getNayin, detectBranchRelations } from './ganzhi.service.js';
@@ -116,16 +111,6 @@ const coerceInt = (value) => {
   const numberValue = Number(value);
   if (!Number.isFinite(numberValue)) return null;
   return Math.trunc(numberValue);
-};
-
-const parseJsonField = (value) => {
-  if (!value) return null;
-  if (typeof value === 'object') return value;
-  try {
-    return JSON.parse(value);
-  } catch {
-    return null;
-  }
 };
 
 export function getElementRelation(me, other) {
@@ -272,22 +257,26 @@ export const resolveChartTime = (data) => {
   const hasTz = Number.isFinite(offset);
 
   /**
-   * 排盘要的是**两个**时刻，不是一个：
+   * 排盘要的是**两个**物理意义截然不同的时刻，严禁混为一谈：
    *
-   * - 顶层 year/month/day/hour/minute 是**当地**时刻（含真太阳时校正）。日柱与时柱
-   *   按它定 —— 时辰本就是当地太阳位置，纽约中午必须是午时。
-   * - `termReference` 是同一时刻换算成的**东八区墙钟**。年柱月柱看节气，节气是绝对
-   *   时刻而 lunar-javascript 的节气表是东八区语义，不换算则交节日会错年/月。
-   *
-   * 中国墙钟两者相同（wallClockToShanghai 原样返回），国内路径行为不变。
+   * - 顶层 year/month/day/hour/minute（即 `used`）是**当地真太阳时**（含经度与均时差校正）。
+   *   日柱与时柱按它定 —— 时辰本就是观测者当地的太阳位置，纽约正午必须是午时，乌鲁木齐
+   *   墙钟 18:00 实为当地午后未时。
+   * - `termReference` 是**输入民用瞬时**（经夏令时归一后，但**绝不掺入**当地经度/均时差偏移）
+   *   换算成的**东八区标准墙钟**。年柱、月柱与起运交节看的是太阳黄经到达定值的全球绝对物理瞬时，
+   *   而 lunar-javascript 的节气表是东八区语义；若把经度回拨后的当地真太阳时拿去比东八区节气表，
+   *   交节前后两小时内的西部或海外盘会被凭空拨回上一节气，错换年月柱并翻转大运顺逆。
    */
-  const termOf = (wall) => (hasTz ? wallClockToShanghai(wall, offset, effectiveData) : { ...wall });
+  const termReference = hasTz
+    ? wallClockToShanghai(chartClock, offset, effectiveData)
+    : { ...chartClock };
 
   const resolved = (wall, extra) => ({
     ...wall,
-    termReference: termOf(wall),
+    termReference,
     /** 夏令时归一记录；未归一为 null。 */
     dstNormalized,
+    birthMeta: meta,
     ...extra,
   });
 
@@ -337,6 +326,11 @@ export const resolveChartTime = (data) => {
         name: location.name || null,
         cn: location.cn ?? null,
         region: location.region || (isChinaLocation(location) ? 'cn' : null),
+        hemisphere: Number.isFinite(location.latitude)
+          ? location.latitude < 0
+            ? 'south'
+            : 'north'
+          : null,
         latitude: location.latitude,
         longitude: location.longitude,
       },
@@ -526,6 +520,14 @@ export const performCalculation = (data) => {
     solarDate: startSolar ? startSolar.toYmd() : null,
   };
 
+  const hemisphere =
+    chartTime.trueSolarTime?.location?.hemisphere ||
+    (typeof chartTime.birthMeta?.location?.latitude === 'number'
+      ? chartTime.birthMeta.location.latitude < 0
+        ? 'south'
+        : 'north'
+      : null);
+
   // fiveElements/tenGods 保留原义（干支个数统计），供既有调用方使用；
   // 真正用于断命的藏干加权、旺衰、用神、神煞在 analysis 里，见 bazi.service.js。
   // school 字段标明本盘所用流派口径，见 constants/rulings.js。
@@ -536,7 +538,7 @@ export const performCalculation = (data) => {
     tenGods,
     luckCycles,
     luckStart,
-    analysis: analyzeChart(pillars),
+    analysis: analyzeChart(pillars, { hemisphere }),
     chartTime: {
       used: {
         year: chartTime.year,
@@ -546,9 +548,8 @@ export const performCalculation = (data) => {
         minute: chartTime.minute,
       },
       /**
-       * `used` 换算成东八区墙钟的样子 —— 年柱月柱与起运就是拿它去比节气的。
-       * 中国墙钟与 `used` 相同；海外出生两者会差出整整一个时区，
-       * 日时柱按 `used`（当地时辰）、年月柱按这里，两个都要能被核对。
+       * 输入民用绝对瞬时换算成的东八区标准墙钟（不含当地真太阳时经度/均时差偏移）——
+       * 年柱、月柱与起运交节均拿它比对东八区节气表；日时柱则按 `used`（当地真太阳时）定。
        */
       termReference: chartTime.termReference || null,
       /** 中国夏令时（1986–1991）归一记录：输入墙钟、归一后的标准时、平移分钟数。非夏令时为 null。 */
@@ -600,11 +601,12 @@ const ANALYSIS_FIELDS = [
 const isStaleAnalysis = (analysis) =>
   !analysis || ANALYSIS_FIELDS.some((field) => analysis[field] === undefined);
 
-const enrichCachedBaziResult = (cached) => {
+export const enrichCachedBaziResult = (cached) => {
   // 旧缓存可能缺 analysis / school，或 analysis 出自旧版引擎；就地补齐，不整条重排四柱。
   let result = cached;
   if (isStaleAnalysis(result.analysis)) {
-    result = { ...result, analysis: analyzeChart(result.pillars) };
+    const hemisphere = result.chartTime?.trueSolarTime?.location?.hemisphere || null;
+    result = { ...result, analysis: analyzeChart(result.pillars, { hemisphere }) };
   }
   if (!result.school) {
     result = withSchool('bazi', result);
@@ -614,20 +616,20 @@ const enrichCachedBaziResult = (cached) => {
 
 export { ANALYSIS_FIELDS };
 
-export const getBaziCalculation = async (data, { bypassCache = false } = {}) => {
+export const getBaziCalculationWithMeta = async (data, { bypassCache = false } = {}) => {
   const cacheKey = buildBaziCacheKey(data);
   if (!bypassCache && cacheKey) {
     const cached = await getCachedBaziCalculationAsync(cacheKey);
     if (cached && hasFullBaziResult(cached)) {
       // 引入 analysis 之前写入的缓存条目缺这一段，就地补算而不是整条丢弃重排四柱。
-      return enrichCachedBaziResult(cached);
+      return { result: enrichCachedBaziResult(cached), cacheHit: true, cacheKey };
     }
   }
 
   const compute = () => {
     const result = performCalculation(data);
     if (cacheKey) setBaziCacheEntry(cacheKey, result);
-    return result;
+    return { result, cacheHit: false, cacheKey };
   };
 
   // No key (incomplete birth data) → nothing to dedupe on; run once and return.
@@ -638,7 +640,7 @@ export const getBaziCalculation = async (data, { bypassCache = false } = {}) => 
     if (!bypassCache) {
       const cached = await getCachedBaziCalculationAsync(cacheKey);
       if (cached && hasFullBaziResult(cached)) {
-        return enrichCachedBaziResult(cached);
+        return { result: enrichCachedBaziResult(cached), cacheHit: true, cacheKey };
       }
     }
     return compute();
@@ -646,68 +648,19 @@ export const getBaziCalculation = async (data, { bypassCache = false } = {}) => 
   return promise;
 };
 
-export const buildImportRecord = async (raw, userId) => {
-  if (!raw || typeof raw !== 'object') return null;
-  const birthYear = coerceInt(raw.birthYear);
-  const birthMonth = coerceInt(raw.birthMonth);
-  const birthDay = coerceInt(raw.birthDay);
-  const birthHour = coerceInt(raw.birthHour);
-  const gender = typeof raw.gender === 'string' ? raw.gender.trim() : '';
-  if (!birthYear || !birthMonth || !birthDay || birthHour === null || !gender) return null;
-
-  let pillars = parseJsonField(raw.pillars);
-  let fiveElements = parseJsonField(raw.fiveElements);
-  let tenGods = parseJsonField(raw.tenGods);
-  let luckCycles = parseJsonField(raw.luckCycles);
-
-  if (!pillars || !fiveElements) {
-    const computed = await getBaziCalculation({
-      birthYear,
-      birthMonth,
-      birthDay,
-      birthHour,
-      gender,
-    });
-    if (!pillars) pillars = computed.pillars;
-    if (!fiveElements) fiveElements = computed.fiveElements;
-    if (!tenGods) tenGods = computed.tenGods;
-    if (!luckCycles) luckCycles = computed.luckCycles;
-  }
-  primeBaziCalculationCache(
-    { birthYear, birthMonth, birthDay, birthHour, gender },
-    { pillars, fiveElements, tenGods, luckCycles }
-  );
-
-  const createdAtRaw = raw.createdAt ? new Date(raw.createdAt) : null;
-  const createdAt = createdAtRaw && !Number.isNaN(createdAtRaw.getTime()) ? createdAtRaw : null;
-  const updatedAtRaw = raw.updatedAt ? new Date(raw.updatedAt) : null;
-  const updatedAt = updatedAtRaw && !Number.isNaN(updatedAtRaw.getTime()) ? updatedAtRaw : null;
-
-  const timezoneOffset = parseTimezoneOffsetMinutes(raw.timezoneOffsetMinutes);
-  const timezoneFallback = Number.isFinite(timezoneOffset)
-    ? formatTimezoneOffset(timezoneOffset)
-    : null;
-
-  return {
-    userId,
-    birthYear,
-    birthMonth,
-    birthDay,
-    birthHour,
-    gender,
-    birthLocation: typeof raw.birthLocation === 'string' ? raw.birthLocation : null,
-    timezone: typeof raw.timezone === 'string' ? raw.timezone : timezoneFallback,
-    pillars: JSON.stringify(pillars),
-    fiveElements: JSON.stringify(fiveElements),
-    tenGods: JSON.stringify(tenGods),
-    luckCycles: JSON.stringify(luckCycles),
-    createdAt,
-    updatedAt,
-  };
+export const getBaziCalculation = async (data, options = {}) => {
+  const { result } = await getBaziCalculationWithMeta(data, options);
+  return result;
 };
 
-export const calculateDailyPillars = (date = new Date()) => {
-  const solar = Solar.fromYmd(date.getFullYear(), date.getMonth() + 1, date.getDate());
+export const calculateDailyPillars = (date) => {
+  const solar =
+    date instanceof Date
+      ? Solar.fromYmd(date.getFullYear(), date.getMonth() + 1, date.getDate())
+      : (() => {
+          const sh = getShanghaiWallClock();
+          return Solar.fromYmd(sh.year, sh.month, sh.day);
+        })();
   const lunar = solar.getLunar();
   const eightChar = lunar.getEightChar();
 
