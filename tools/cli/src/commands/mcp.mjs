@@ -1,7 +1,9 @@
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
 
+import { buildEnv } from '../core/context.mjs';
 import { defineCommand } from '../core/registry.mjs';
 import { EXIT, EXIT_MEANING, envError, usageError } from '../core/errors.mjs';
 import { SCOPES, buildTools, argvForToolCall } from '../core/toolSchema.mjs';
@@ -63,17 +65,54 @@ const readVersion = () => {
   }
 };
 
+let embeddedEngineServer = null;
+let embeddedEngineUrlPromise = null;
+
 /**
- * 一次工具调用 → 一次真实 CLI 执行。
+ * 本地 `:4000` 没起且未显式指定 `BAZI_API_URL` / `BACKEND_BASE_URL` 时，
+ * 按需在当前 MCP 进程内挂一个 `127.0.0.1:0` 回环引擎作为回退。
  *
- * 返回给模型的是 CLI 的 JSON 信封原文：里面的 hint / next / exitMeaning 正是
- * 模型决定下一步要读的东西，重新包装一遍只会把它们弄丢。
+ * 这样既保留「每次工具调用仍走真实 CLI 子进程」的全部参数校验与安全闸，
+ * 又消除了桌面 MCP 宿主未预先跑 `bazi stack up` 时全工具退 3 的接入门槛。
+ * 导入前必须把 Pino 定向到 stderr，严禁引擎日志写进 MCP 独占的 stdout。
  */
-const callTool = async (entry, args) => {
-  const argv = argvForToolCall(entry, args);
+const ensureEmbeddedEngine = () => {
+  if (!embeddedEngineUrlPromise) {
+    embeddedEngineUrlPromise = (async () => {
+      globalThis[Symbol.for('bazi.mcp.stderrOnly')] = true;
+      if (!process.env.LOG_LEVEL) process.env.LOG_LEVEL = 'warn';
+      const serverModuleUrl = pathToFileURL(path.join(REPO_ROOT, 'backend', 'server.js')).href;
+      const { app } = await import(serverModuleUrl);
+      const srv = http.createServer(app);
+      await new Promise((resolve, reject) => {
+        srv.once('error', reject);
+        srv.listen(0, '127.0.0.1', resolve);
+      });
+      srv.unref?.();
+      embeddedEngineServer = srv;
+      const address = srv.address();
+      return `http://127.0.0.1:${address.port}`;
+    })().catch((error) => {
+      embeddedEngineUrlPromise = null;
+      throw error;
+    });
+  }
+  return embeddedEngineUrlPromise;
+};
+
+export const closeEmbeddedEngine = async () => {
+  const srv = embeddedEngineServer;
+  embeddedEngineServer = null;
+  embeddedEngineUrlPromise = null;
+  if (!srv) return;
+  await new Promise((resolve) => srv.close(() => resolve()));
+};
+
+const invokeCliOnce = async (entry, argv, envOverrides) => {
   const result = await run(process.execPath, [CLI_BIN, ...argv], {
     cwd: REPO_ROOT,
     stdio: ['ignore', 'pipe', 'pipe'],
+    ...(envOverrides ? { env: { ...process.env, ...envOverrides } } : {}),
   });
 
   const exit = result.code ?? 1;
@@ -100,10 +139,42 @@ const callTool = async (entry, args) => {
     };
   }
 
+  return { exit, payload };
+};
+
+/**
+ * 一次工具调用 → 一次真实 CLI 执行。
+ *
+ * 返回给模型的是 CLI 的 JSON 信封原文：里面的 hint / next / exitMeaning 正是
+ * 模型决定下一步要读的东西，重新包装一遍只会把它们弄丢。
+ */
+export const callTool = async (entry, args, { env } = {}) => {
+  const argv = argvForToolCall(entry, args);
+  const effectiveEnv = buildEnv(env);
+  const hasExplicitUrl = Boolean(effectiveEnv.BAZI_API_URL || effectiveEnv.BACKEND_BASE_URL);
+  const canFallback = entry.kind === 'capability' && !hasExplicitUrl;
+
+  let outcome;
+  if (canFallback && embeddedEngineUrlPromise) {
+    const fallbackUrl = await embeddedEngineUrlPromise;
+    outcome = await invokeCliOnce(entry, argv, { ...env, BAZI_API_URL: fallbackUrl });
+  } else {
+    outcome = await invokeCliOnce(entry, argv, env);
+    // 仅在本地栈根本没监听（无 HTTP status）时回退进程内引擎；若本地栈活着但报 503 degraded，不掩盖故障。
+    if (canFallback && outcome.exit === EXIT.ENV && !outcome.payload?.details?.status) {
+      try {
+        const fallbackUrl = await ensureEmbeddedEngine();
+        outcome = await invokeCliOnce(entry, argv, { ...env, BAZI_API_URL: fallbackUrl });
+      } catch {
+        // 进程内回退起不来时保留原始 CLI 的 exit 3 诊断信封交还调用方。
+      }
+    }
+  }
+
   return {
-    content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
+    content: [{ type: 'text', text: JSON.stringify(outcome.payload, null, 2) }],
     // 退出码是判据，不是 payload.ok —— 信封解析失败时 ok 字段可能压根不存在。
-    isError: exit !== EXIT.OK,
+    isError: outcome.exit !== EXIT.OK,
   };
 };
 
@@ -121,7 +192,8 @@ export const mcpCommand = defineCommand({
     '默认只暴露算法能力（calc / cast），全部只读。运维命令要用 --scope 显式放进来，\n' +
     '其中的破坏性操作仍然受 CLI 自己的安全闸约束（缺 --yes 会退 7），\n' +
     '因为每次调用都是真的去跑一次 CLI，而不是在进程内绕过它。\n\n' +
-    '引擎要先起着：算法能力是引擎的客户端，`bazi stack up`。',
+    '优先连已启动的本地引擎（`bazi stack up`）或 `BAZI_API_URL`；若未配置远端且本地 `:4000` 未起，\n' +
+    '能力命令会自动回退到进程内回环引擎（日志走 stderr），开箱即用。',
   usage: 'bazi mcp [--scope capability|ops|all]',
   flags: [
     {
@@ -181,10 +253,14 @@ export const mcpCommand = defineCommand({
 
     // 服务器活到 stdio 关闭为止。close 事件后 Node 事件循环会自然清空，
     // 这里显式等一下，免得 run() 一返回 main 就把退出码写了。
-    await new Promise((resolve) => {
-      server.onclose = resolve;
-      process.stdin.on('close', resolve);
-    });
+    try {
+      await new Promise((resolve) => {
+        server.onclose = resolve;
+        process.stdin.on('close', resolve);
+      });
+    } finally {
+      await closeEmbeddedEngine();
+    }
 
     return EXIT.OK;
   },

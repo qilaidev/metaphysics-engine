@@ -1,6 +1,7 @@
 import { getServerConfig as getServerConfigFromEnv } from '../config/app.js';
 import { logger } from '../config/logger.js';
 import { fetchWithTimeout, fetchStreamWithTimeout } from '../utils/http.js';
+import { buildBaziPrompt } from './prompts.service.js';
 
 const getAiConfig = () => {
   const config = getServerConfigFromEnv();
@@ -358,114 +359,12 @@ const generateAIContent = async ({ system, user, messages, fallback, provider, o
   }
 };
 
-const buildBaziPrompt = ({ pillars, fiveElements, tenGods, luckCycles, strength }) => {
-  const elementLines = fiveElements
-    ? Object.entries(fiveElements)
-        .map(([key, value]) => `- ${key}: ${value}`)
-        .join('\n')
-    : '- Not provided';
-  const tenGodLines = Array.isArray(tenGods)
-    ? tenGods
-        .filter((tg) => tg?.strength > 0)
-        .sort((a, b) => b.strength - a.strength)
-        .slice(0, 5)
-        .map((tg) => `- ${tg.name}: ${tg.strength}`)
-        .join('\n')
-    : '- Not provided';
-  const luckLines = Array.isArray(luckCycles)
-    ? luckCycles.map((cycle) => `- ${cycle.range}: ${cycle.stem}${cycle.branch}`).join('\n')
-    : '- Not provided';
-
-  const system =
-    'You are a seasoned BaZi practitioner. Provide a concise, grounded interpretation in Markdown with sections: Summary, Key Patterns, Advice. Keep under 220 words.';
-  const user = `
-Day Master: ${pillars?.day?.stem || 'Unknown'} (${pillars?.day?.elementStem || 'Unknown'})
-Month Pillar: ${pillars?.month?.stem || 'Unknown'} ${pillars?.month?.branch || 'Unknown'} (${pillars?.month?.elementBranch || 'Unknown'})
-Five Elements:
-${elementLines}
-Ten Gods (top):
-${tenGodLines}
-Luck Cycles:
-${luckLines}
-Strength Notes: ${strength || 'Not provided'}
-  `.trim();
-
-  const fallback = () => {
-    const summary = `A ${pillars?.day?.elementStem || 'balanced'} Day Master chart with notable elemental distribution.`;
-    const patterns = tenGodLines;
-    const advice =
-      'Focus on balancing elements that are lower in count and lean into favorable cycles.';
-    return `
-## 🔮 BaZi Insight
-**Summary:** ${summary}
-
-**Key Patterns:**
-${patterns}
-
-**Advice:** ${advice}
-    `.trim();
-  };
-
-  return { system, user, fallback };
-};
-
-const callOpenAIImage = async (config, { prompt }) => {
-  if (!config.openaiApiKey) throw new Error('OpenAI API key not configured');
-
-  const response = await fetchWithTimeout(
-    'https://api.openai.com/v1/images/generations',
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${config.openaiApiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: 'dall-e-3',
-        prompt,
-        n: 1,
-        size: '1024x1024',
-        quality: 'standard',
-        style: 'vivid',
-      }),
-    },
-    config.aiTimeoutMs * 2
-  ); // Images take longer
-
-  if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`OpenAI Image API error: ${response.status} ${error}`);
-  }
-
-  const data = await response.json();
-  return data.data[0]?.url || '';
-};
-
-const generateImage = async ({ prompt, provider = 'openai' }) => {
-  const config = getAiConfig();
-  // We currently only support OpenAI for images
-  if (provider !== 'openai' && provider !== 'mock') {
-    // Fallback to OpenAI if configured, or mock
-    if (!config.openaiApiKey)
-      return 'https://via.placeholder.com/1024x1024?text=AI+Provider+Not+Configured';
-  }
-
-  const resolvedProvider = resolveAiProviderWithConfig(provider, config);
-
-  if (resolvedProvider === 'mock') {
-    return 'https://via.placeholder.com/1024x1024?text=Mock+Soul+Portrait';
-  }
-
-  return await callOpenAIImage(config, { prompt });
-};
-
 export {
   callOpenAI,
   callOpenAIStream,
   callAnthropic,
   callAnthropicStream,
   generateAIContent,
-  generateImage,
   resolveAiProvider,
   buildBaziPrompt,
 };

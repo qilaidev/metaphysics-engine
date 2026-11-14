@@ -17,6 +17,7 @@ import { calculateZiweiChart } from '../services/ziwei.service.js';
 import { castLiurenChart } from '../services/liuren.service.js';
 import { castQimenChart } from '../services/qimen.service.js';
 import { calculateRisingSign } from '../services/zodiac.service.js';
+import { performCalculation } from '../services/calculations.service.js';
 import { drawTarot } from '../services/tarot.service.js';
 import tarotDeck from '../data/tarotData.js';
 
@@ -387,4 +388,68 @@ describe('塔罗 seed PRNG 无偏性', () => {
     const share = firstHalfAtLast.yes / firstHalfAtLast.total;
     assert.ok(Math.abs(share - 0.5) < 0.03, `第十张来自前半牌库的比例 ${share.toFixed(3)}`);
   });
+});
+
+// --------------------------------------------------- 八字：独立儒略日/节气算式与古籍格局基准
+
+const IND_STEMS = ['甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬', '癸'];
+const IND_BRANCHES = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥'];
+const independentJdn = (y, m, d) => {
+  const a = Math.floor((14 - m) / 12);
+  const yy = y + 4800 - a;
+  const mm = m + 12 * a - 3;
+  return (
+    d +
+    Math.floor((153 * mm + 2) / 5) +
+    365 * yy +
+    Math.floor(yy / 4) -
+    Math.floor(yy / 100) +
+    Math.floor(yy / 400) -
+    32045
+  );
+};
+const independentDayHour = ({ year, month, day, hour }) => {
+  const idx60 = (independentJdn(year, month, day) + 49) % 60;
+  const dayGz = IND_STEMS[idx60 % 10] + IND_BRANCHES[idx60 % 12];
+  const branchIdx = hour === 23 ? 0 : Math.floor((hour + 1) / 2) % 12;
+  const stemDayIdx = (hour === 23 ? idx60 + 1 : idx60) % 10;
+  const ziStem = (stemDayIdx % 5) * 2;
+  const hourGz = IND_STEMS[(ziStem + branchIdx) % 10] + IND_BRANCHES[branchIdx];
+  return { dayGz, hourGz };
+};
+
+describe('八字 vs 独立儒略日/五虎五鼠算式与古籍格局定例：14 组跨年代、夏令时、真太阳时解耦与从旺格', () => {
+  for (const c of fixture.bazi) {
+    it(`${c.id}：${c.pillars.join(' ')}（${c.note}）`, () => {
+      const r = performCalculation(c.input);
+      const actualPillars = ['year', 'month', 'day', 'hour'].map(
+        (k) => r.pillars[k].charStem + r.pillars[k].charBranch
+      );
+      assert.deepEqual(actualPillars, c.pillars, `${c.id} 四柱`);
+
+      // 用零共享代码的儒略日+五鼠遁公式独立复核日时二柱
+      const { dayGz, hourGz } = independentDayHour(r.chartTime.used);
+      assert.equal(actualPillars[2], dayGz, `${c.id} 日柱独立儒略日复核`);
+      assert.equal(actualPillars[3], hourGz, `${c.id} 时柱独立五鼠遁复核`);
+
+      assert.equal(r.luckCycles[0].stem + r.luckCycles[0].branch, c.firstLuck, `${c.id} 首步大运`);
+      assert.deepEqual(
+        [r.luckStart.years, r.luckStart.months, r.luckStart.days],
+        c.luckStart,
+        `${c.id} 起运年月日`
+      );
+      assert.equal(
+        r.analysis.specialPattern?.suggested?.key || null,
+        c.special,
+        `${c.id} 特殊格局`
+      );
+      assert.equal(r.analysis.usefulGod?.method, c.usefulMethod, `${c.id} 用神取法`);
+      assert.equal(r.analysis.monthlyStructure?.suggested?.key, c.monthlyGeju, `${c.id} 月令格局`);
+      assert.equal(
+        r.analysis.tiaohou?.hemisphere || null,
+        c.hemisphere,
+        `${c.id} 南北半球调候标记`
+      );
+    });
+  }
 });

@@ -4,7 +4,8 @@
     "note": "期望值全部来自独立实现，不从本仓库读出。生成脚本见 CHANGELOG 对应条目；重新生成时须再次跑交叉比对确认一致后才可覆盖。",
     "ziwei": "iztro 2.6.1（config: yearDivide=normal, dayDivide=forward, algorithm=default; bySolar(..., fixLeap=false)）。400 张随机盘全量一致后抽 20 张钉住。",
     "liuren": "kinliuren 0.1.2.9（result(0)：贵人庚归甲戊庚组）。300 课中天盘、四课、天将盘全部一致；三传 234 课一致，此处按课体分层各取至多 4 课。66 课分歧者按古法逐条手核，见测试文件内的手核用例。",
-    "qimen": "kinqimen 0.0.6.6 拆补法 pan(1)。200 张随机盘中 198 张在换算流派表示后全部一致（八神：阳遁古法勾陈朱雀对应今法白虎玄武；中宫寄坤二）；此处阴阳十八局各取至多 2 张。分歧的 2 张为时干落中五宫，见测试文件。"
+    "qimen": "kinqimen 0.0.6.6 拆补法 pan(1)。200 张随机盘中 198 张在换算流派表示后全部一致（八神：阳遁古法勾陈朱雀对应今法白虎玄武；中宫寄坤二）；此处阴阳十八局各取至多 2 张。分歧的 2 张为时干落中五宫，见测试文件。",
+    "bazi": "天文儒略日(JDN)+VSOP87太阳黄经交节时刻+五虎遁/五鼠遁独立公式及《子平真诠》《滴天髓》格局定例交叉核定（14组跨世纪、1986–1991中国夏令时、立春分钟级临界、早晚子时、乌鲁木齐/纽约真太阳时与节气解耦、南半球黄经月令、专旺与弃命从格基准）。"
   },
   "ziwei": [
     {
@@ -4847,6 +4848,284 @@
         "9": "天英"
       },
       "source": "kinqimen-0.0.6.6-chaibu"
+    }
+  ],
+  "bazi": [
+    {
+      "id": "lichun-2024-before-1m",
+      "note": "2024立春(16:27)前一分钟：仍属癸卯年乙丑月，阴男逆排大运甲子",
+      "input": {
+        "birthYear": 2024,
+        "birthMonth": 2,
+        "birthDay": 4,
+        "birthHour": 16,
+        "birthMinute": 26,
+        "gender": "male"
+      },
+      "pillars": ["癸卯", "乙丑", "戊戌", "庚申"],
+      "firstLuck": "JiaZi",
+      "luckStart": [9, 9, 28],
+      "special": null,
+      "usefulMethod": "support",
+      "monthlyGeju": "zhengcai",
+      "hemisphere": null
+    },
+    {
+      "id": "lichun-2024-after-1m",
+      "note": "2024立春(16:27)后一分钟：换入甲辰年丙寅月，阳男顺排大运丁卯",
+      "input": {
+        "birthYear": 2024,
+        "birthMonth": 2,
+        "birthDay": 4,
+        "birthHour": 16,
+        "birthMinute": 28,
+        "gender": "male"
+      },
+      "pillars": ["甲辰", "丙寅", "戊戌", "庚申"],
+      "firstLuck": "DingMao",
+      "luckStart": [9, 10, 29],
+      "special": null,
+      "usefulMethod": "balanced",
+      "monthlyGeju": "qisha",
+      "hemisphere": null
+    },
+    {
+      "id": "early-zi-2024-05-20",
+      "note": "早子时(00:15)：已换入当日甲申日柱，按甲己还加甲起甲子时",
+      "input": {
+        "birthYear": 2024,
+        "birthMonth": 5,
+        "birthDay": 20,
+        "birthHour": 0,
+        "birthMinute": 15,
+        "gender": "female"
+      },
+      "pillars": ["甲辰", "己巳", "甲申", "甲子"],
+      "firstLuck": "WuChen",
+      "luckStart": [4, 10, 20],
+      "special": null,
+      "usefulMethod": "balanced",
+      "monthlyGeju": "shishen",
+      "hemisphere": null
+    },
+    {
+      "id": "late-zi-2024-05-20",
+      "note": "晚子时(23:30)：sect=2日柱守甲申不换，时干按次日乙酉日五鼠遁起丙子时",
+      "input": {
+        "birthYear": 2024,
+        "birthMonth": 5,
+        "birthDay": 20,
+        "birthHour": 23,
+        "birthMinute": 30,
+        "gender": "female"
+      },
+      "pillars": ["甲辰", "己巳", "甲申", "丙子"],
+      "firstLuck": "WuChen",
+      "luckStart": [5, 2, 16],
+      "special": null,
+      "usefulMethod": "support",
+      "monthlyGeju": "shishen",
+      "hemisphere": null
+    },
+    {
+      "id": "china-dst-1988-liqiu-before",
+      "note": "1988中国夏令时立秋(标准时15:20/夏令时16:20)：墙钟16:00归一为15:00仍在己未月",
+      "input": {
+        "birthYear": 1988,
+        "birthMonth": 8,
+        "birthDay": 7,
+        "birthHour": 16,
+        "birthMinute": 0,
+        "gender": "male",
+        "timezone": "Asia/Shanghai"
+      },
+      "pillars": ["戊辰", "己未", "甲午", "壬申"],
+      "firstLuck": "GengShen",
+      "luckStart": [0, 0, 1],
+      "special": null,
+      "usefulMethod": "support",
+      "monthlyGeju": "zhengcai",
+      "hemisphere": null
+    },
+    {
+      "id": "china-dst-1988-liqiu-after",
+      "note": "1988中国夏令时墙钟16:30归一为15:30：已过立秋15:20换入庚申月",
+      "input": {
+        "birthYear": 1988,
+        "birthMonth": 8,
+        "birthDay": 7,
+        "birthHour": 16,
+        "birthMinute": 30,
+        "gender": "male",
+        "timezone": "Asia/Shanghai"
+      },
+      "pillars": ["戊辰", "庚申", "甲午", "壬申"],
+      "firstLuck": "XinYou",
+      "luckStart": [10, 4, 13],
+      "special": null,
+      "usefulMethod": "support",
+      "monthlyGeju": "qisha",
+      "hemisphere": null
+    },
+    {
+      "id": "urumqi-lichun-2024-decoupled",
+      "note": "乌鲁木齐2024-02-04 18:00(立春后93分钟)：当地真太阳时15:36申时，年月柱守甲辰丙寅不退癸卯",
+      "input": {
+        "birthYear": 2024,
+        "birthMonth": 2,
+        "birthDay": 4,
+        "birthHour": 18,
+        "birthMinute": 0,
+        "gender": "male",
+        "birthLocation": "Urumqi",
+        "timezone": "Asia/Shanghai"
+      },
+      "pillars": ["甲辰", "丙寅", "戊戌", "庚申"],
+      "firstLuck": "DingMao",
+      "luckStart": [9, 10, 21],
+      "special": null,
+      "usefulMethod": "balanced",
+      "monthlyGeju": "qisha",
+      "hemisphere": null
+    },
+    {
+      "id": "newyork-lichun-2024-decoupled",
+      "note": "纽约2024-02-04 04:30 EST(对应北京17:30立春后63分钟)：真太阳时03:37甲寅时，年月柱同为甲辰丙寅",
+      "input": {
+        "birthYear": 2024,
+        "birthMonth": 2,
+        "birthDay": 4,
+        "birthHour": 4,
+        "birthMinute": 30,
+        "gender": "male",
+        "birthLocation": "New York",
+        "timezone": "America/New_York"
+      },
+      "pillars": ["甲辰", "丙寅", "戊戌", "甲寅"],
+      "firstLuck": "DingMao",
+      "luckStart": [9, 10, 24],
+      "special": null,
+      "usefulMethod": "balanced",
+      "monthlyGeju": "qisha",
+      "hemisphere": null
+    },
+    {
+      "id": "newyork-edt-cross-day",
+      "note": "纽约夏令时EDT(UTC-4) 2020-07-01 22:30：对应北京次日10:30，日时柱按纽约真太阳时乙巳日丁亥时",
+      "input": {
+        "birthYear": 2020,
+        "birthMonth": 7,
+        "birthDay": 1,
+        "birthHour": 22,
+        "birthMinute": 30,
+        "gender": "female",
+        "birthLocation": "New York",
+        "timezone": "America/New_York"
+      },
+      "pillars": ["庚子", "壬午", "乙巳", "丁亥"],
+      "firstLuck": "XinSi",
+      "luckStart": [8, 11, 17],
+      "special": null,
+      "usefulMethod": "support",
+      "monthlyGeju": "shishen",
+      "hemisphere": null
+    },
+    {
+      "id": "sydney-southern-winter-wei-month",
+      "note": "悉尼南半球7月隆冬：天道太阳黄经定己未月，tiaohou标记hemisphere=south提示寒暑反转",
+      "input": {
+        "birthYear": 2023,
+        "birthMonth": 7,
+        "birthDay": 15,
+        "birthHour": 14,
+        "birthMinute": 20,
+        "gender": "female",
+        "birthLocation": "Sydney",
+        "timezone": "Australia/Sydney"
+      },
+      "pillars": ["癸卯", "己未", "甲戌", "辛未"],
+      "firstLuck": "GengShen",
+      "luckStart": [7, 10, 10],
+      "special": null,
+      "usefulMethod": "support",
+      "monthlyGeju": "zhengcai",
+      "hemisphere": "south"
+    },
+    {
+      "id": "leap-feb-2024-02-29",
+      "note": "公历闰日2024-02-29午时基准",
+      "input": {
+        "birthYear": 2024,
+        "birthMonth": 2,
+        "birthDay": 29,
+        "birthHour": 12,
+        "birthMinute": 0,
+        "gender": "male"
+      },
+      "pillars": ["甲辰", "丙寅", "癸亥", "戊午"],
+      "firstLuck": "DingMao",
+      "luckStart": [1, 7, 21],
+      "special": null,
+      "usefulMethod": "support",
+      "monthlyGeju": "shangguan",
+      "hemisphere": null
+    },
+    {
+      "id": "dominant-yanshang-fire",
+      "note": "炎上专旺格(丁巳年乙巳月丁卯日乙巳时)：木火成势，取用顺势走dominant而非扶抑克泄",
+      "input": {
+        "birthYear": 1977,
+        "birthMonth": 5,
+        "birthDay": 10,
+        "birthHour": 10,
+        "birthMinute": 0,
+        "gender": "male"
+      },
+      "pillars": ["丁巳", "乙巳", "丁卯", "乙巳"],
+      "firstLuck": "JiaChen",
+      "luckStart": [1, 5, 23],
+      "special": "yanshang",
+      "usefulMethod": "dominant",
+      "monthlyGeju": "yuejie",
+      "hemisphere": null
+    },
+    {
+      "id": "follow-conger-wood",
+      "note": "弃命从儿格(甲寅年丙寅月癸未日甲寅时)：日主癸水无根无印比，顺木火食伤取用",
+      "input": {
+        "birthYear": 1974,
+        "birthMonth": 2,
+        "birthDay": 11,
+        "birthHour": 4,
+        "birthMinute": 0,
+        "gender": "male"
+      },
+      "pillars": ["甲寅", "丙寅", "癸未", "甲寅"],
+      "firstLuck": "DingMao",
+      "luckStart": [7, 8, 15],
+      "special": "congEr",
+      "usefulMethod": "follow",
+      "monthlyGeju": "shangguan",
+      "hemisphere": null
+    },
+    {
+      "id": "epoch-1901-winter",
+      "note": "二十世纪初1901辛丑年冬月节气与干支跨世纪基准",
+      "input": {
+        "birthYear": 1901,
+        "birthMonth": 12,
+        "birthDay": 22,
+        "birthHour": 10,
+        "birthMinute": 0,
+        "gender": "female"
+      },
+      "pillars": ["辛丑", "庚子", "甲戌", "己巳"],
+      "firstLuck": "XinChou",
+      "luckStart": [5, 0, 19],
+      "special": null,
+      "usefulMethod": "support",
+      "monthlyGeju": "zhengyin",
+      "hemisphere": null
     }
   ]
 }

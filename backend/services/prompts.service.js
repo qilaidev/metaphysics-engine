@@ -1,4 +1,69 @@
-const buildBaziPrompt = ({ pillars, fiveElements, tenGods, luckCycles, strength }) => {
+const formatAnalysisSection = (analysis) => {
+  if (!analysis || typeof analysis !== 'object') return '';
+  const lines = [];
+  if (analysis.weightedElements && typeof analysis.weightedElements === 'object') {
+    const weighted = Object.entries(analysis.weightedElements)
+      .map(([k, v]) => `${k}:${v}`)
+      .join(', ');
+    if (weighted) lines.push(`Weighted Elements (hidden-stem weighted): ${weighted}`);
+  }
+  if (analysis.strength?.levelCn || analysis.strength?.level) {
+    const ratio =
+      analysis.strength.ratio !== undefined ? ` (ally ratio: ${analysis.strength.ratio})` : '';
+    lines.push(
+      `Day Master Strength: ${analysis.strength.levelCn || analysis.strength.level}${ratio}`
+    );
+  }
+  if (analysis.monthlyStructure?.suggested?.cn) {
+    lines.push(`Monthly Structure: ${analysis.monthlyStructure.suggested.cn}`);
+  }
+  const specialCn = analysis.specialPattern?.suggested?.cn || analysis.specialPattern?.cn;
+  if (specialCn) {
+    lines.push(`Special Pattern: ${specialCn}`);
+  }
+  if (analysis.usefulGod) {
+    const fav = Array.isArray(analysis.usefulGod.favorable)
+      ? analysis.usefulGod.favorable.join('/') || 'Balanced (see Tiaohou)'
+      : '';
+    const unfav = Array.isArray(analysis.usefulGod.unfavorable)
+      ? analysis.usefulGod.unfavorable.join('/')
+      : '';
+    lines.push(
+      `Useful God (${analysis.usefulGod.methodCn || analysis.usefulGod.method || 'fuyi'}): favorable=${fav}${unfav ? `, unfavorable=${unfav}` : ''}`
+    );
+  }
+  if (Array.isArray(analysis.tiaohou?.stems) && analysis.tiaohou.stems.length > 0) {
+    const stems = analysis.tiaohou.stems
+      .map((s) => `${s.stem}${s.revealed ? '(revealed)' : s.hidden ? '(hidden)' : ''}`)
+      .join(', ');
+    const hemiNote =
+      analysis.tiaohou.hemisphere === 'south'
+        ? ' [Southern Hemisphere: local season inverted relative to northern Tiaohou table]'
+        : '';
+    lines.push(`Climate Adjustment (Tiaohou): ${stems}${hemiNote}`);
+  }
+  const relationItems = Array.isArray(analysis.relations)
+    ? analysis.relations
+    : [
+        ...Object.values(analysis.relations?.branches || {}).flat(),
+        ...Object.values(analysis.relations?.stems || {}).flat(),
+      ];
+  if (relationItems.length > 0) {
+    const rels = relationItems
+      .map((r) => r?.cn || r?.description || r?.type)
+      .filter(Boolean)
+      .slice(0, 6)
+      .join('; ');
+    if (rels) lines.push(`Pillar Relations: ${rels}`);
+  }
+  const voidBranches = analysis.xunkong?.branches || analysis.xunkong?.day?.branches;
+  if (Array.isArray(voidBranches) && voidBranches.length > 0) {
+    lines.push(`Day Void (Xunkong): ${voidBranches.join('')}`);
+  }
+  return lines.length ? `\nStructured Analysis:\n${lines.map((l) => `- ${l}`).join('\n')}` : '';
+};
+
+const buildBaziPrompt = ({ pillars, fiveElements, tenGods, luckCycles, strength, analysis }) => {
   const elementLines = fiveElements
     ? Object.entries(fiveElements)
         .map(([key, value]) => `- ${key}: ${value}`)
@@ -15,6 +80,12 @@ const buildBaziPrompt = ({ pillars, fiveElements, tenGods, luckCycles, strength 
   const luckLines = Array.isArray(luckCycles)
     ? luckCycles.map((cycle) => `- ${cycle.range}: ${cycle.stem}${cycle.branch}`).join('\n')
     : '- Not provided';
+  const resolvedStrength =
+    strength ||
+    (analysis?.strength?.levelCn
+      ? `${analysis.strength.levelCn} (${analysis.strength.ratio})`
+      : 'Not provided');
+  const analysisBlock = formatAnalysisSection(analysis);
 
   const system =
     'You are a seasoned BaZi practitioner. Provide a concise, grounded interpretation in Markdown with sections: Summary, Key Patterns, Advice. Keep under 220 words.';
@@ -27,14 +98,24 @@ Ten Gods (top):
 ${tenGodLines}
 Luck Cycles:
 ${luckLines}
-Strength Notes: ${strength || 'Not provided'}
+Strength Notes: ${resolvedStrength}${analysisBlock}
   `.trim();
 
   const fallback = () => {
-    const summary = `A ${pillars?.day?.elementStem || 'balanced'} Day Master chart with notable elemental distribution.`;
-    const patterns = tenGodLines;
-    const advice =
-      'Focus on balancing elements that are lower in count and lean into favorable cycles.';
+    const strengthNote = analysis?.strength?.levelCn ? ` (${analysis.strength.levelCn})` : '';
+    const summary = `A ${pillars?.day?.elementStem || 'balanced'} Day Master chart${strengthNote} with notable elemental distribution.`;
+    const structureNote =
+      analysis?.specialPattern?.suggested?.cn ||
+      analysis?.specialPattern?.cn ||
+      analysis?.monthlyStructure?.suggested?.cn ||
+      null;
+    const patterns = structureNote ? `- Structure: ${structureNote}\n${tenGodLines}` : tenGodLines;
+    const favorable = Array.isArray(analysis?.usefulGod?.favorable)
+      ? analysis.usefulGod.favorable.join('/')
+      : '';
+    const advice = favorable
+      ? `Prioritize favorable elements (${favorable}) and align decisions with supportive luck cycles.`
+      : 'Focus on balancing elements that are lower in count and lean into favorable cycles.';
     return `
 ## 🔮 BaZi Insight
 **Summary:** ${summary}
@@ -50,10 +131,23 @@ ${advice}
   return { system, user, fallback };
 };
 
+const extractPalaceMajorStars = (palaceSummary, palaces) => {
+  const list =
+    palaceSummary?.stars?.major ??
+    (Number.isInteger(palaceSummary?.index) ? palaces?.[palaceSummary.index]?.stars?.major : null);
+  return Array.isArray(list)
+    ? list
+        .map((star) => star.cn || star.name || star.key)
+        .filter(Boolean)
+        .join(', ')
+    : '';
+};
+
 const buildZiweiPrompt = ({ chart, birth }) => {
   const lunar = chart?.lunar || {};
   const mingPalace = chart?.mingPalace || {};
   const shenPalace = chart?.shenPalace || {};
+  const palaces = chart?.palaces;
   const transformations = Array.isArray(chart?.fourTransformations)
     ? chart.fourTransformations
         .map(
@@ -64,18 +158,10 @@ const buildZiweiPrompt = ({ chart, birth }) => {
         .slice(0, 6)
         .join(', ')
     : 'None';
-  const mingStars = Array.isArray(mingPalace?.stars?.major)
-    ? mingPalace.stars.major
-        .map((star) => star.cn || star.name || star.key)
-        .filter(Boolean)
-        .join(', ')
-    : '';
-  const shenStars = Array.isArray(shenPalace?.stars?.major)
-    ? shenPalace.stars.major
-        .map((star) => star.cn || star.name || star.key)
-        .filter(Boolean)
-        .join(', ')
-    : '';
+  const mingStars = extractPalaceMajorStars(mingPalace, palaces);
+  const shenStars = extractPalaceMajorStars(shenPalace, palaces);
+  const mingBranch = mingPalace?.branch?.cn || mingPalace?.branch?.name || 'Unknown';
+  const shenBranch = shenPalace?.branch?.cn || shenPalace?.branch?.name || 'Unknown';
 
   const system =
     'You are a Zi Wei Dou Shu interpreter. Provide a concise interpretation in Markdown with sections: Overview, Key Palaces, Transformations, Guidance. Keep under 220 words.';
@@ -83,9 +169,9 @@ const buildZiweiPrompt = ({ chart, birth }) => {
 Birth: ${birth?.birthYear || '?'}-${birth?.birthMonth || '?'}-${birth?.birthDay || '?'} ${birth?.birthHour ?? '?'}h
 Gender: ${birth?.gender || 'Unknown'}
 Lunar: ${lunar.year || '?'}年 ${lunar.month || '?'}月 ${lunar.day || '?'}日 ${lunar.isLeap ? '(Leap)' : ''}
-Ming Palace: ${mingPalace?.palace?.cn || mingPalace?.palace?.name || 'Unknown'} · ${mingPalace?.branch?.name || 'Unknown'}
+Ming Palace: ${mingPalace?.palace?.cn || mingPalace?.palace?.name || 'Unknown'} · ${mingBranch}
 Ming Major Stars: ${mingStars || 'None'}
-Shen Palace: ${shenPalace?.palace?.cn || shenPalace?.palace?.name || 'Unknown'} · ${shenPalace?.branch?.name || 'Unknown'}
+Shen Palace: ${shenPalace?.palace?.cn || shenPalace?.palace?.name || 'Unknown'} · ${shenBranch}
 Shen Major Stars: ${shenStars || 'None'}
 Four Transformations: ${transformations}
   `.trim();

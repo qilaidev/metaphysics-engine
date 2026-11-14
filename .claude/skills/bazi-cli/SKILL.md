@@ -454,6 +454,8 @@ lunar-javascript 用**负数月份**表示闰月（闰二月 = `-2`）：
 | 八字     | specialPattern         | `rootless-follow-and-commanded-dominant` | 从格看「四支全无同党通根且同党占比 <20%」，专旺格看「月令本气即日主且同党占比 ≥80%」 |
 | 八字     | mingGongMonth          | `jieqi-month`                            | 命宫身宫的月支取节气月（月柱月支），不按中气分月                                     |
 | 八字     | shenshaYangren         | `yangren-yang-stems-only`                | 羊刃只对阳干判定（神煞与格局同此一条）                                               |
+| 八字     | southernHemisphere     | `ecliptic-longitude-unchanged`           | 南半球月令仍按太阳黄经节气直取，真太阳时坐标附南半球标记                             |
+| 紫微斗数 | lateZi                 | `late-zi-same-lunar-day`                 | 默认晚子时（23:00–24:00）农历月日归当日；可传 lateZi: "next-day" 切换子初换日派      |
 | 紫微斗数 | leapMonth              | `leap-to-base-month`                     | 闰月归本月                                                                           |
 | 紫微斗数 | fiveElementBureau      | `ming-nayin-bureau`                      | 命宫干支纳音定五行局                                                                 |
 | 紫微斗数 | palaceOrder            | `counter-clockwise-from-ming`            | 十二宫自命宫起逆布：兄弟在命宫前一位、父母在命宫后一位                               |
@@ -673,7 +675,7 @@ stdio 传输，工具定义与 `bazi schema` 同源（共用 `core/toolSchema.mj
   而工具长期挂在 Agent 上时正是最需要它的时候。
 - **退出码翻译成 `isError`**，CLI 信封里的 `hint` / `next` / `exitMeaning` 原样交给模型。
 - **stdout 归协议独占**，日志走 stderr；这条命令没有 `--json` 可言（它没有结果信封）。
-- **引擎要先起着**，和其他能力命令一样：`./bazi stack up`。
+- **优先复用本地已启动引擎，未起时自动回退进程内引擎**：若 `./bazi stack up` 已在跑或显式配了 `BAZI_API_URL` 则直连该实例；若未配远端且本地 `:4000` 未起，能力调用会自动按需拉起 `127.0.0.1:0` 进程内回环引擎（日志强制走 stderr，不污染协议帧）。
 - SDK（`@modelcontextprotocol/sdk`）是动态加载的：没装只影响这一条命令，退 3 并提示
   `npm install`，`bazi doctor` 里也单列一项 `deps:mcp-sdk`。
 

@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { after } from 'node:test';
 
 import { rootCommand } from '../src/main.mjs';
+import { callTool, closeEmbeddedEngine } from '../src/commands/mcp.mjs';
 import { buildTools, argvForToolCall, INVOCATION } from '../src/core/toolSchema.mjs';
 import { baziJson } from './helpers.mjs';
+
+after(async () => {
+  await closeEmbeddedEngine();
+});
 
 /**
  * MCP server 的契约测试。
@@ -123,4 +128,32 @@ test('每个工具的等价命令都真实存在', async (t) => {
 test('mcp 命令自己不出现在暴露的工具清单里', () => {
   const names = toolsFor('all').catalog.map((entry) => entry.path);
   assert.ok(!names.includes('mcp'), 'MCP server 把自己也暴露成工具会让模型递归起 server');
+});
+
+test('MCP callTool 在未启动本地栈且未配 BAZI_API_URL 时自动回退进程内引擎；显式指定坏地址仍报错', async () => {
+  const { catalog } = toolsFor('capability');
+  const bazi = catalog.find((entry) => entry.path === 'calc bazi');
+  assert.ok(bazi);
+
+  // 用不可监听的高位空闲端口模拟默认本地栈未起（不碰真实 4000 端口）
+  const fallbackRes = await callTool(
+    bazi,
+    { birth: '2024-02-04T18:00', gender: 'male', location: 'Urumqi', timezone: 'Asia/Shanghai' },
+    { env: { PORT: '65530', BAZI_API_URL: '', BACKEND_BASE_URL: '' } }
+  );
+  assert.equal(fallbackRes.isError, false, '默认本地栈未起时应自动回退进程内引擎完成排盘');
+  const parsed = JSON.parse(fallbackRes.content[0].text);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.data.pillars.year.charStem + parsed.data.pillars.year.charBranch, '甲辰');
+  assert.equal(parsed.data.pillars.month.charStem + parsed.data.pillars.month.charBranch, '丙寅');
+
+  // 显式配置了 BAZI_API_URL 时绝不能静默吞掉连接错误回退本地引擎
+  const explicitFail = await callTool(
+    bazi,
+    { birth: '2024-02-04T18:00', gender: 'male' },
+    { env: { BAZI_API_URL: 'http://127.0.0.1:1' } }
+  );
+  assert.equal(explicitFail.isError, true);
+  const errPayload = JSON.parse(explicitFail.content[0].text);
+  assert.equal(errPayload.exit, 3);
 });
