@@ -1,3 +1,10 @@
+import { utcMillisFor, validTimezone } from './timezone.js';
+
+export const parseBirthHour = (value) => {
+  if (typeof value === 'number') return value;
+  return typeof value === 'string' && /^\d{1,2}$/.test(value.trim()) ? Number(value) : NaN;
+};
+
 export const isUrlTooLong = (req) => {
   const url = req?.originalUrl || req?.url || '';
   const MAX_URL_LENGTH = parseInt(process.env.MAX_URL_LENGTH) || 16384;
@@ -13,7 +20,7 @@ export const isValidCalendarDate = (year, month, day) => {
   // 1582-10-05～14 是儒略历改格里历时删掉的十天：JS Date 按外推格里历放行，
   // lunar-javascript 却在这里抛异常，请求会变成引擎内部错而不是用法错。
   if (year === 1582 && month === 10 && day >= 5 && day <= 14) return false;
-  const date = new Date(Date.UTC(year, month - 1, day));
+  const date = new Date(utcMillisFor(year, month - 1, day));
   return (
     date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
   );
@@ -31,11 +38,18 @@ export const normalizeGender = (value) => {
   return null;
 };
 
-export const validateBaziInput = (raw) => {
+export const validateBaziInput = (raw, { allowUnknownHour = false } = {}) => {
+  const unknown = raw?.unknownHour === true;
+  if (
+    (raw?.unknownHour !== undefined && typeof raw.unknownHour !== 'boolean') ||
+    (unknown && (!allowUnknownHour || raw.birthHour !== undefined || raw.birthMinute !== undefined))
+  ) {
+    return { ok: false, payload: null, reason: 'invalid' };
+  }
   const birthYear = Number(raw?.birthYear);
   const birthMonth = Number(raw?.birthMonth);
   const birthDay = Number(raw?.birthDay);
-  const birthHour = Number(raw?.birthHour);
+  const birthHour = parseBirthHour(raw?.birthHour);
   const genderRaw = raw?.gender;
   if (
     isWhitespaceOnly(genderRaw) ||
@@ -62,9 +76,7 @@ export const validateBaziInput = (raw) => {
     !Number.isInteger(birthDay) ||
     birthDay < 1 ||
     birthDay > 31 ||
-    !Number.isInteger(birthHour) ||
-    birthHour < 0 ||
-    birthHour > 23 ||
+    (!unknown && (!Number.isInteger(birthHour) || birthHour < 0 || birthHour > 23)) ||
     !gender ||
     !isValidCalendarDate(birthYear, birthMonth, birthDay)
   ) {
@@ -93,6 +105,9 @@ export const validateBaziInput = (raw) => {
     timezoneOffsetMinutes = parsedOffset;
   }
 
+  if (!validTimezone(timezone, timezoneOffsetMinutes))
+    return { ok: false, payload: null, reason: 'timezone' };
+
   if (raw?.trueSolarTime !== undefined && typeof raw.trueSolarTime !== 'boolean') {
     return { ok: false, payload: null, reason: 'invalid' };
   }
@@ -102,7 +117,7 @@ export const validateBaziInput = (raw) => {
     birthYear,
     birthMonth,
     birthDay,
-    birthHour,
+    ...(unknown ? {} : { birthHour }),
     gender,
     birthLocation,
     timezone,

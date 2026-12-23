@@ -93,7 +93,54 @@ const renderSolarTime = (chartTime) => {
   return `真太阳时: 已校正 ${delta}（${place}）—— 排盘用的是 ${usedText}，钟表时间为 ${clockText}`;
 };
 
+const renderUnknownHour = (data) => {
+  const { common, ranges, candidates, locationResolution } = data;
+  const display = (x) => (Array.isArray(x) ? x.map(el).join('/') || '无' : x);
+  const fields = {
+    year: '年柱',
+    month: '月柱',
+    day: '日柱',
+    hour: '时柱',
+    dayMaster: '日主',
+    strength: '旺衰',
+    structure: '格局',
+    favorable: '喜用',
+    tiaohou: '调候',
+    firstLuck: '首运',
+  };
+  return [
+    '时辰未知 · ' + data.minuteCount + ' 个当地钟表分钟 · ' + candidates.length + ' 个连续时段',
+    locationResolution.hint,
+    (Object.keys(common).length ? '共同项 ' : '各时段结果见下表') +
+      Object.entries(fields)
+        .filter(([k]) => common[k] != null)
+        .map(([k, name]) => name + ' ' + display(common[k]))
+        .join('  '),
+    '加权五行 ' +
+      Object.entries(ranges.weightedPercent)
+        .map(([k, v]) => el(k) + ' ' + v.min + '–' + v.max + '%')
+        .join('  '),
+    '起运日期 ' + ranges.luckStart.min + ' 至 ' + ranges.luckStart.max,
+    ...candidates.map((c) =>
+      [
+        c.from + '–' + c.to,
+        c.year,
+        c.month,
+        c.day,
+        c.hour,
+        c.strength,
+        c.structure,
+        '喜用 ' + display(c.favorable),
+        '调候 ' + display(c.tiaohou),
+      ].join('  ')
+    ),
+  ]
+    .filter(Boolean)
+    .join('\n');
+};
+
 const renderBazi = (data) => {
+  if (data.unknownHour) return renderUnknownHour(data);
   const a = data.analysis || {};
   const geju = a.monthlyStructure?.suggested;
   const tiaohou = a.tiaohou?.stems;
@@ -126,13 +173,28 @@ const baziCommand = defineCommand({
   summary: '八字排盘：四柱、五行、十神、大运',
   description:
     '纯计算，不写任何状态。\n' +
-    '时间以中国为主：输入默认按北京时间墙钟。给了 --location 时中国地点自动按 Asia/Shanghai 做' +
-    '**真太阳时**（西部可回拨两小时以上，足以改时柱）；海外须显式 --timezone。\n' +
+    '时间以中国为主：输入默认按北京时间墙钟。给了 --location 时表内中国城市默认按 Asia/Shanghai 做' +
+    '**真太阳时**（西部可回拨两小时以上，足以改时柱）；传海外地点或坐标时请同时给 --timezone。\n' +
     '海外出生一张盘吃两个时刻：年月柱换算到东八区比节气（chartTime.termReference），' +
-    '日时柱按当地时辰（chartTime.used）。国内两者相同。trueSolarTime: false 可关校正。',
-  flags: BIRTH_FLAGS,
+    '日时柱按当地时辰（chartTime.used）。可用 --no-true-solar-time 关闭校正。',
+  flags: [
+    ...BIRTH_FLAGS.map((f) =>
+      f.name === 'birth'
+        ? { ...f, summary: '出生时刻 YYYY-MM-DDTHH:mm，搭配 --unknown-hour 时只传 YYYY-MM-DD' }
+        : f
+    ),
+    {
+      name: 'unknown-hour',
+      type: 'boolean',
+      summary: '出生时辰未知，逐分钟汇总候选时段、共同项和变化范围',
+    },
+  ],
   examples: [
     { note: '最小调用', command: 'bazi calc bazi --birth 1990-05-20T14:30 --gender male --json' },
+    {
+      note: '时辰未知',
+      command: 'bazi calc bazi --birth 2024-02-04 --unknown-hour --gender male --json',
+    },
     {
       note: '带真太阳时校正',
       command:
@@ -144,7 +206,7 @@ const baziCommand = defineCommand({
     },
   ],
   run: async ({ flags, out }) => {
-    const body = buildBirthPayload(flags);
+    const body = buildBirthPayload(flags, { unknownHour: flags['unknown-hour'] });
     const path = '/api/bazi/calculate';
 
     if (flags['dry-run']) {

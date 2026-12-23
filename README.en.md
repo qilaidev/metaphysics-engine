@@ -183,6 +183,8 @@ The same capabilities through the CLI:
 
 ```bash
 ./bazi calc bazi --birth 1990-05-20T14:30 --gender male --json
+# Date only, with shared results, candidate intervals and ranges for element weights and luck onset
+./bazi calc bazi --birth 2024-02-04 --unknown-hour --gender male --json
 ./bazi cast tarot --spread ThreeCard --json
 ```
 

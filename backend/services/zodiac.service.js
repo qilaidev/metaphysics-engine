@@ -11,6 +11,7 @@ import {
   MODALITY_COMPATIBILITY,
   ZODIAC_PERIODS,
 } from '../constants/zodiac.js';
+import { utcMillisFor } from '../utils/timezone.js';
 import { withSchool } from '../constants/rulings.js';
 
 export { ZODIAC_PERIODS };
@@ -46,7 +47,7 @@ export const calculateRisingSign = ({
 }) => {
   const offsetMinutes = Number.isFinite(timezoneOffsetMinutes) ? timezoneOffsetMinutes : 0;
   const utcMillis =
-    Date.UTC(birthYear, birthMonth - 1, birthDay, birthHour, birthMinute || 0, 0) -
+    utcMillisFor(birthYear, birthMonth - 1, birthDay, birthHour, birthMinute || 0, 0) -
     offsetMinutes * 60 * 1000;
 
   const jd = utcMillis / 86400000 + 2440587.5;

@@ -1,3 +1,11 @@
+// Date.UTC treats years 0–99 as 1900–1999. Set the full year before adding the time.
+export const utcMillisFor = (year, monthIndex, day, hour = 0, minute = 0, second = 0) => {
+  const date = new Date(0);
+  date.setUTCFullYear(year, monthIndex, day);
+  date.setUTCHours(hour, minute, second, 0);
+  return date.getTime();
+};
+
 const formatTimezoneOffset = (offsetMinutes) => {
   if (!Number.isFinite(offsetMinutes)) return 'UTC';
   const sign = offsetMinutes >= 0 ? '+' : '-';
@@ -18,31 +26,44 @@ const parseTimezoneOffsetMinutes = (value) => {
   const sign = match[1] === '-' ? -1 : 1;
   const hours = Number(match[2]);
   const minutes = Number(match[3] || 0);
-  if (!Number.isFinite(hours) || !Number.isFinite(minutes) || hours > 14 || minutes > 59)
+  if (
+    !Number.isFinite(hours) ||
+    !Number.isFinite(minutes) ||
+    hours * 60 + minutes > 840 ||
+    minutes > 59
+  )
     return null;
   return sign * (hours * 60 + minutes);
 };
 
+// Reuse formatters for minute scans. Bound the cache even when callers vary zone aliases.
+const formatters = new Map();
 const getOffsetMinutesFromTimeZone = (timeZone, date) => {
   if (typeof timeZone !== 'string' || !timeZone.trim()) return null;
   try {
-    const dtf = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hourCycle: 'h23',
-    });
+    let dtf = formatters.get(timeZone);
+    if (!dtf) {
+      dtf = new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        era: 'short',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hourCycle: 'h23',
+      });
+      if (formatters.size >= 64) formatters.delete(formatters.keys().next().value);
+      formatters.set(timeZone, dtf);
+    }
     const parts = dtf.formatToParts(date);
     const values = {};
     parts.forEach((part) => {
       if (part.type !== 'literal') values[part.type] = part.value;
     });
-    const asUtc = Date.UTC(
-      Number(values.year),
+    const asUtc = utcMillisFor(
+      values.era === 'BC' ? 1 - Number(values.year) : Number(values.year),
       Number(values.month) - 1,
       Number(values.day),
       Number(values.hour) % 24,
@@ -64,19 +85,28 @@ const getOffsetMinutesFromTimeZone = (timeZone, date) => {
  * 纽约 2024-03-10 03:30 取成 −5 而非 −4，上海 1988-04-10 03:30 取成 +8 而非 +9，
  * 真太阳时与时柱随之错一小时，且不报错。
  *
- * 做法是迭代：拿第一次的偏移把墙钟换成真正的瞬时，再查一次，直到稳定。
- * 春季跳过的那一小时（不存在的时刻）两次结果会来回摆，最多迭代两轮后取当前值，
- * 与 JS Date 对不存在时刻的处理一致（按转换前的偏移顺延）；秋季重复的那一小时取第一次出现。
+ * 取转换前后的偏移，逐一回算瞬时。重叠时取较早的有效瞬时（较大偏移），
+ * 两者都无效则落在跳时空档，按转换前偏移顺延。
  */
 const resolveZoneOffsetForWallClock = (timeZone, wallAsUtcMs) => {
-  let offset = getOffsetMinutesFromTimeZone(timeZone, new Date(wallAsUtcMs));
-  if (!Number.isFinite(offset)) return null;
-  for (let round = 0; round < 2; round += 1) {
-    const next = getOffsetMinutesFromTimeZone(timeZone, new Date(wallAsUtcMs - offset * 60000));
-    if (!Number.isFinite(next) || next === offset) break;
-    offset = next;
+  const offsetAt = (ms) => getOffsetMinutesFromTimeZone(timeZone, new Date(ms));
+  const before = offsetAt(wallAsUtcMs - 86400000);
+  if (before === null) return null;
+  const after = offsetAt(wallAsUtcMs + 86400000);
+  if (before === after || after === null) return before;
+  for (const offset of [Math.max(before, after), Math.min(before, after)]) {
+    if (offsetAt(wallAsUtcMs - offset * 60000) === offset) return offset;
   }
-  return offset;
+  return before;
+};
+
+export const validTimezone = (zone, offset) => {
+  if (Number.isFinite(offset) || zone === undefined || zone === null) return true;
+  return (
+    typeof zone === 'string' &&
+    (parseTimezoneOffsetMinutes(zone) !== null ||
+      getOffsetMinutesFromTimeZone(zone, new Date(0)) !== null)
+  );
 };
 
 const buildBirthTimeMeta = ({
@@ -99,9 +129,11 @@ const buildBirthTimeMeta = ({
 
   const offsetFromPayload = parseTimezoneOffsetMinutes(timezoneOffsetMinutes);
   const offsetFromLabel = parseTimezoneOffsetMinutes(timezone);
-  const wallAsUtcMs = Date.UTC(year, month - 1, day, hour, minute, 0);
+  const wallAsUtcMs = utcMillisFor(year, month - 1, day, hour, minute, 0);
   const offsetFromZone =
-    offsetFromLabel === null ? resolveZoneOffsetForWallClock(timezone, wallAsUtcMs) : null;
+    offsetFromPayload === null && offsetFromLabel === null
+      ? resolveZoneOffsetForWallClock(timezone, wallAsUtcMs)
+      : null;
   const resolvedOffset = Number.isFinite(offsetFromPayload)
     ? offsetFromPayload
     : Number.isFinite(offsetFromLabel)
@@ -112,8 +144,7 @@ const buildBirthTimeMeta = ({
     return { timezoneOffsetMinutes: null, birthTimestamp: null, birthIso: null };
   }
 
-  const birthTimestamp =
-    Date.UTC(year, month - 1, day, hour, minute, 0) - resolvedOffset * 60 * 1000;
+  const birthTimestamp = wallAsUtcMs - resolvedOffset * 60 * 1000;
   return {
     timezoneOffsetMinutes: resolvedOffset,
     birthTimestamp,

@@ -5,6 +5,7 @@ import {
   getBaziCalculationWithMeta,
   resolveChartTime,
 } from '../services/calculations.service.js';
+import { calculateUnknownHour } from '../services/unknownHour.service.js';
 import { validateBaziInput } from '../utils/validation.js';
 import { generateAIContent, resolveAiProvider, buildBaziPrompt } from '../services/ai.service.js';
 import { createAiGuard, resolveClientKey } from '../lib/concurrency.js';
@@ -58,14 +59,25 @@ const projectBaziResponse = (result, payload) => {
 };
 
 router.post('/calculate', async (req, res) => {
-  const validation = validateBaziInput(req.body);
+  const validation = validateBaziInput(req.body, { allowUnknownHour: true });
   if (!validation.ok) {
     return res.status(400).json({
-      error: validation.reason === 'whitespace' ? 'Whitespace-only input' : 'Invalid input',
+      error:
+        validation.reason === 'whitespace'
+          ? 'Whitespace-only input'
+          : validation.reason === 'timezone'
+            ? 'Invalid timezone'
+            : 'Invalid input',
     });
   }
 
   try {
+    if (validation.payload.unknownHour) {
+      const summary = await calculateUnknownHour(validation.payload);
+      if (!summary.minuteCount)
+        return res.status(400).json({ error: 'No valid local minutes on this date' });
+      return res.json(summary);
+    }
     const { result, cacheHit, cacheKey } = await getBaziCalculationWithMeta(validation.payload);
     if (cacheKey) {
       res.set('x-bazi-cache', cacheHit ? 'hit' : 'miss');
@@ -118,7 +130,12 @@ router.post('/full-analysis', async (req, res) => {
   const validation = validateBaziInput(req.body);
   if (!validation.ok) {
     return res.status(400).json({
-      error: validation.reason === 'whitespace' ? 'Whitespace-only input' : 'Invalid input',
+      error:
+        validation.reason === 'whitespace'
+          ? 'Whitespace-only input'
+          : validation.reason === 'timezone'
+            ? 'Invalid timezone'
+            : 'Invalid input',
     });
   }
 

@@ -194,16 +194,11 @@ export const parseBirth = (raw, { flag = '--birth' } = {}) => {
 
   // 日历合法性交给引擎的 validateBaziInput 做最终判定，这里只拦明显越界的，
   // 好让"2月30号"这类错误在本地就报出来，不用往返一次。
-  const probe = new Date(
-    Date.UTC(
-      birth.birthYear,
-      birth.birthMonth - 1,
-      birth.birthDay,
-      birth.birthHour,
-      birth.birthMinute
-    )
-  );
+  const probe = new Date(0);
+  probe.setUTCFullYear(birth.birthYear, birth.birthMonth - 1, birth.birthDay);
+  probe.setUTCHours(birth.birthHour, birth.birthMinute, 0, 0);
   const roundTrips =
+    birth.birthYear >= 1 &&
     probe.getUTCFullYear() === birth.birthYear &&
     probe.getUTCMonth() === birth.birthMonth - 1 &&
     probe.getUTCDate() === birth.birthDay &&
@@ -234,13 +229,21 @@ export const parseGender = (raw, { flag = '--gender' } = {}) => {
 };
 
 /** 出生信息那几个可选项各处都一样，集中在这里拼，避免每条命令抄一遍。 */
-export const buildBirthPayload = (flags, { requireGender = true } = {}) => {
+export const buildBirthPayload = (flags, { requireGender = true, unknownHour = false } = {}) => {
   if (flags.birth === undefined) {
     throw usageError('缺少 --birth', {
       next: 'bazi calc bazi --birth 1990-05-20T14:30 --gender male --json',
     });
   }
-  const payload = { ...parseBirth(flags.birth) };
+  if (unknownHour && !/^\d{1,4}-\d{1,2}-\d{1,2}$/.test(flags.birth.trim())) {
+    throw usageError('--unknown-hour 要求 --birth 只传日期 YYYY-MM-DD');
+  }
+  const payload = parseBirth(unknownHour ? flags.birth.trim() + 'T00:00' : flags.birth);
+  if (unknownHour) {
+    delete payload.birthHour;
+    delete payload.birthMinute;
+    payload.unknownHour = true;
+  }
 
   if (requireGender || flags.gender !== undefined) {
     payload.gender = parseGender(flags.gender);

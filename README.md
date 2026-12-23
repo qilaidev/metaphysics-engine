@@ -169,6 +169,8 @@ curl -X POST http://127.0.0.1:4000/api/tarot/draw \
 
 ```bash
 ./bazi calc bazi --birth 1990-05-20T14:30 --gender male --json
+# 时辰未知时只传日期，返回共同项、候选时段、五行占比和起运日期范围
+./bazi calc bazi --birth 2024-02-04 --unknown-hour --gender male --json
 ./bazi calc liuyao --lines 111111 --changing 1 --date 2024-05-20 --json
 ./bazi calc liuren --date 2024-05-20 --hour 14 --json
 ./bazi calc qimen --date 2024-05-20 --hour 14 --json

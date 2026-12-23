@@ -270,6 +270,188 @@
           }
         }
       },
+      "BaziUnknownHourRequest": {
+        "type": "object",
+        "required": [
+          "birthYear",
+          "birthMonth",
+          "birthDay",
+          "gender",
+          "unknownHour"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "birthHour"
+              ]
+            },
+            {
+              "required": [
+                "birthMinute"
+              ]
+            }
+          ]
+        },
+        "properties": {
+          "birthYear": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9999,
+            "example": 1990
+          },
+          "birthMonth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12,
+            "example": 5
+          },
+          "birthDay": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 31,
+            "example": 20
+          },
+          "gender": {
+            "type": "string",
+            "enum": [
+              "male",
+              "female"
+            ],
+            "example": "male"
+          },
+          "unknownHour": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "birthLocation": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "timezoneOffsetMinutes": {
+            "type": "integer",
+            "minimum": -840,
+            "maximum": 840
+          },
+          "trueSolarTime": {
+            "type": "boolean"
+          }
+        }
+      },
+      "BaziUnknownHour": {
+        "type": "object",
+        "required": [
+          "unknownHour",
+          "minuteCount",
+          "common",
+          "varying",
+          "ranges",
+          "candidates"
+        ],
+        "properties": {
+          "unknownHour": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "minuteCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1440,
+            "description": "当地有效钟表分钟数，重复时间按第一次计"
+          },
+          "common": {
+            "type": "object",
+            "description": "所有候选一致的字段"
+          },
+          "varying": {
+            "type": "object",
+            "description": "变化字段及各自的去重值"
+          },
+          "ranges": {
+            "type": "object",
+            "description": "weightedPercent、allyRatio 和 luckStart 的最小值与最大值"
+          },
+          "locationResolution": {
+            "type": "object"
+          },
+          "school": {
+            "type": "object"
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "原始当地钟表的连续时段，含首尾两分钟",
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                },
+                "minutes": {
+                  "type": "integer"
+                },
+                "year": {
+                  "type": "string"
+                },
+                "month": {
+                  "type": "string"
+                },
+                "day": {
+                  "type": "string"
+                },
+                "hour": {
+                  "type": "string"
+                },
+                "dayMaster": {
+                  "type": "string"
+                },
+                "strength": {
+                  "type": "string"
+                },
+                "structure": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "method": {
+                  "type": "string"
+                },
+                "favorable": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "tiaohou": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "firstLuck": {
+                  "type": "string"
+                },
+                "allyRatio": {
+                  "type": "number"
+                },
+                "weightedPercent": {
+                  "type": "object"
+                },
+                "luckStart": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      },
       "BaziCalculationRequest": {
         "type": "object",
         "required": [
@@ -318,6 +500,12 @@
             ],
             "example": "male"
           },
+          "unknownHour": {
+            "type": "boolean",
+            "enum": [
+              false
+            ]
+          },
           "birthLocation": {
             "type": "string",
             "description": "地名或 \"纬度,经度\" 坐标串。认得的地名见 GET /api/locations；解析不出经度时不做真太阳时校正，但排盘照常返回。",
@@ -341,6 +529,9 @@
       },
       "BaziCalculation": {
         "type": "object",
+        "required": [
+          "pillars"
+        ],
         "properties": {
           "pillars": {
             "$ref": "#/components/schemas/Pillars"
@@ -819,13 +1010,20 @@
           "八字"
         ],
         "summary": "八字排盘",
-        "description": "纯计算。命中缓存时响应头 `x-bazi-cache: hit`，否则 `miss`——缓存只影响延迟，不影响结果。",
+        "description": "传 unknownHour: true 并省略时分可按分钟枚举出生日期。单盘命中缓存时响应头 `x-bazi-cache: hit`，否则 `miss`——缓存只影响延迟，不影响结果。",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/BaziCalculationRequest"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/BaziCalculationRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/BaziUnknownHourRequest"
+                  }
+                ]
               }
             }
           }
@@ -836,7 +1034,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BaziCalculation"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/BaziCalculation"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BaziUnknownHour"
+                    }
+                  ]
                 }
               }
             }

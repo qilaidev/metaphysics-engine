@@ -58,7 +58,7 @@
 | `timezone`              |      | IANA 时区名，如 `Asia/Shanghai`                                         |
 | `timezoneOffsetMinutes` |      | 给了就优先于 `timezone`，供无法解析 IANA 名的调用方使用                 |
 
-关于时刻，有两点要清楚（都不会报错，只会给出另一张盘）：
+显式提供无效时区且未传有效偏移时返回 400。传坐标时建议同时给时区。只有表内中国城市和与其中心经、纬度各相差不超过 0.05° 的坐标可自动采用 `Asia/Shanghai`。其他已识别地点缺时区时返回 `no-timezone` 并跳过太阳时校正。日期变更线附近按与当地钟表时间最接近的太阳日计算。
 
 - **真太阳时参与排盘。** 只要 `birthLocation` 能解析出经度、且时区已知，四柱就按校正后的
   时刻排。经度每偏离标准经线 1 度差 4 分钟，中国西部足以把时柱推到隔壁一柱。
@@ -75,6 +75,24 @@ AI 解读类接口（`*/ai-interpret`、`full-analysis`）都接受一个可选�
 ## 八字 BaZi
 
 ### POST /api/bazi/calculate
+
+#### 未知时辰
+
+仅此接口支持 `unknownHour: true`。省略 `birthHour` 和 `birthMinute`，仍可传入地点、时区和真太阳时开关。常规单盘必须明确提供小时，`null`、空白、布尔值均返回 400。
+
+```json
+{ "birthYear": 2024, "birthMonth": 2, "birthDay": 4, "gender": "male", "unknownHour": true }
+```
+
+CLI 用 `./bazi calc bazi --birth 2024-02-04 --gender male --unknown-hour --json`。MCP 的 `bazi_calc_bazi` 使用 `"unknown-hour": true` 和日期字符串 `birth`。
+
+- `minuteCount` 按出生地原始钟表逐分计数。常规日期为 1440。IANA 时区跳过不存在的分钟，回拨时只保留第一次，整日不存在返回 400。固定偏移按常规日期算。
+- `common` 给出全天一致的定性字段，`varying` 列出其余字段的去重值。各字段的组合以 `candidates` 为准。
+- `ranges` 给出藏干加权五行百分比、同党占比和起运日期的上下界。日期范围不保证每天都可取。
+- `candidates` 合并四柱相同的相邻分钟，`from` 和 `to` 均包含在内，按输入钟表标记。跨日、交节、早晚子时都可能拆段。时长不表示出生概率。
+- 此模式返回汇总，不写入单盘缓存。若要得到某个候选的完整命盘，用该段内的日期和时分发起常规单盘请求。
+
+#### 已知时辰
 
 排盘。请求体见[约定](#约定)。响应分两层：
 
@@ -135,7 +153,7 @@ curl -X POST http://127.0.0.1:4000/api/bazi/calculate \
 必填 `birthYear` / `birthMonth` /
 `birthDay` / `birthHour` / `gender`，可选 `birthMinute`、`birthLocation`、`timezone` /
 `timezoneOffsetMinutes`、`trueSolarTime`。时刻解析与八字**同一套**：给了出生地与时区就按真太阳时排，
-中国地点缺时区默认北京时间，夏令时墙钟先归一；实际所用时刻回显在 `chartTime.used`。
+表内中国城市缺时区默认北京时间，夏令时墙钟先归一；实际所用时刻回显在 `chartTime.used`。
 紫微不看节气，年月日时一律取当地（已校正）时刻。不存在的日期（2 月 30 日）返回 400。
 可选 `flowYear`（公历年份）：给了就在响应 `flowYear` 附上该年的流年命宫、流年四化、小限与所值大限；
 CLI 对应 `--year`。
@@ -383,7 +401,7 @@ seed 悄悄给出同一副牌。
 只有 `applied` 意味着这张盘用了校正后的时刻。`unresolved` 与 `no-timezone` 会在服务端
 记一条 warn，`hint` 字段直接给出下一步。判断校正是否生效的判据仍然是 `trueSolarTime`。
 
-要绕开这张表，直接给坐标串 `"30.27,120.15"`，这条路径永远可靠。
+也可以给坐标串 `"30.27,120.15"` 并指定时区。
 
 ## AI 供应商
 

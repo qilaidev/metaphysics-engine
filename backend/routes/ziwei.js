@@ -1,13 +1,20 @@
 import { logger } from '../config/logger.js';
 import express from 'express';
 
-import { normalizeGender, isValidCalendarDate, isWhitespaceOnly } from '../utils/validation.js';
+import {
+  parseBirthHour,
+  normalizeGender,
+  isValidCalendarDate,
+  isWhitespaceOnly,
+} from '../utils/validation.js';
 import {
   calculateZiweiChart,
   calculateFlowYear,
   ZIWEI_LATE_ZI_MODES,
 } from '../services/ziwei.service.js';
 import { resolveChartTime } from '../services/calculations.service.js';
+
+import { validTimezone } from '../utils/timezone.js';
 
 const router = express.Router();
 
@@ -24,7 +31,7 @@ const parseZiweiPayload = (body) => {
   const year = Number(birthYear);
   const month = Number(birthMonth);
   const day = Number(birthDay);
-  const hour = Number(birthHour);
+  const hour = parseBirthHour(birthHour);
   const normalizedGender = normalizeGender(gender);
 
   if (
@@ -99,6 +106,8 @@ const parseZiweiPayload = (body) => {
   const birthLocation =
     typeof body.birthLocation === 'string' ? body.birthLocation.trim() : body.birthLocation;
   const timezone = typeof body.timezone === 'string' ? body.timezone.trim() : body.timezone;
+  if (!validTimezone(timezone, timezoneOffsetMinutes))
+    return { ok: false, error: 'Invalid timezone' };
 
   return {
     ok: true,

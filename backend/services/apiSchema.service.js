@@ -194,11 +194,75 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
           },
         },
       },
+      BaziUnknownHourRequest: {
+        type: 'object',
+        required: ['birthYear', 'birthMonth', 'birthDay', 'gender', 'unknownHour'],
+        not: { anyOf: [{ required: ['birthHour'] }, { required: ['birthMinute'] }] },
+        properties: {
+          birthYear: BIRTH_PROPS.birthYear,
+          birthMonth: BIRTH_PROPS.birthMonth,
+          birthDay: BIRTH_PROPS.birthDay,
+          gender: BIRTH_PROPS.gender,
+          unknownHour: { type: 'boolean', enum: [true] },
+          birthLocation: { type: 'string' },
+          timezone: { type: 'string' },
+          timezoneOffsetMinutes: { type: 'integer', minimum: -840, maximum: 840 },
+          trueSolarTime: { type: 'boolean' },
+        },
+      },
+      BaziUnknownHour: {
+        type: 'object',
+        required: ['unknownHour', 'minuteCount', 'common', 'varying', 'ranges', 'candidates'],
+        properties: {
+          unknownHour: { type: 'boolean', enum: [true] },
+          minuteCount: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 1440,
+            description: '当地有效钟表分钟数，重复时间按第一次计',
+          },
+          common: { type: 'object', description: '所有候选一致的字段' },
+          varying: { type: 'object', description: '变化字段及各自的去重值' },
+          ranges: {
+            type: 'object',
+            description: 'weightedPercent、allyRatio 和 luckStart 的最小值与最大值',
+          },
+          locationResolution: { type: 'object' },
+          school: { type: 'object' },
+          candidates: {
+            type: 'array',
+            items: {
+              type: 'object',
+              description: '原始当地钟表的连续时段，含首尾两分钟',
+              properties: {
+                from: { type: 'string' },
+                to: { type: 'string' },
+                minutes: { type: 'integer' },
+                year: { type: 'string' },
+                month: { type: 'string' },
+                day: { type: 'string' },
+                hour: { type: 'string' },
+                dayMaster: { type: 'string' },
+                strength: { type: 'string' },
+                structure: { type: 'string', nullable: true },
+                method: { type: 'string' },
+                favorable: { type: 'array', items: { type: 'string' } },
+                tiaohou: { type: 'array', items: { type: 'string' } },
+                firstLuck: { type: 'string' },
+                allyRatio: { type: 'number' },
+                weightedPercent: { type: 'object' },
+                luckStart: { type: 'object' },
+              },
+            },
+          },
+        },
+      },
       BaziCalculationRequest: {
         type: 'object',
         required: ['birthYear', 'birthMonth', 'birthDay', 'birthHour', 'gender'],
         properties: {
           ...BIRTH_PROPS,
+          unknownHour: { type: 'boolean', enum: [false] },
           birthLocation: {
             type: 'string',
             description:
@@ -221,6 +285,7 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
       },
       BaziCalculation: {
         type: 'object',
+        required: ['pillars'],
         properties: {
           pillars: ref('Pillars'),
           fiveElements: {
@@ -471,13 +536,17 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
         tags: ['八字'],
         summary: '八字排盘',
         description:
-          '纯计算。命中缓存时响应头 `x-bazi-cache: hit`，否则 `miss`——缓存只影响延迟，不影响结果。',
+          '传 unknownHour: true 并省略时分可按分钟枚举出生日期。单盘命中缓存时响应头 `x-bazi-cache: hit`，否则 `miss`——缓存只影响延迟，不影响结果。',
         requestBody: {
           required: true,
-          content: { 'application/json': { schema: ref('BaziCalculationRequest') } },
+          content: {
+            'application/json': {
+              schema: { oneOf: [ref('BaziCalculationRequest'), ref('BaziUnknownHourRequest')] },
+            },
+          },
         },
         responses: {
-          200: json(ref('BaziCalculation')),
+          200: json({ oneOf: [ref('BaziCalculation'), ref('BaziUnknownHour')] }),
           400: errorResponse('入参非法（含非法日期、纯空白字符串）'),
           500: errorResponse('计算失败'),
         },

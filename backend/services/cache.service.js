@@ -1,3 +1,4 @@
+import { parseBirthHour } from '../utils/validation.js';
 import { getBaziCacheConfig } from '../config/app.js';
 import {
   resolveLocationCoordinates,
@@ -29,14 +30,14 @@ export const buildBaziCacheKey = (data) => {
   const birthYear = coerceInt(data.birthYear);
   const birthMonth = coerceInt(data.birthMonth);
   const birthDay = coerceInt(data.birthDay);
-  const birthHour = coerceInt(data.birthHour);
+  const birthHour = parseBirthHour(data.birthHour);
   const gender = typeof data.gender === 'string' ? data.gender.trim().toLowerCase() : null;
 
   if (
     birthYear === null ||
     birthMonth === null ||
     birthDay === null ||
-    birthHour === null ||
+    !Number.isInteger(birthHour) ||
     !gender
   ) {
     return null;
@@ -57,7 +58,7 @@ export const buildBaziCacheKey = (data) => {
   if (rawLocation && data.trueSolarTime !== false) {
     const resolved = resolveLocationCoordinates(rawLocation);
     if (resolved) {
-      locationToken = `loc:${resolved.latitude.toFixed(4)},${resolved.longitude.toFixed(4)}`;
+      locationToken = `loc:${resolved.latitude},${resolved.longitude}`;
       if (!timezone && timezoneOffsetMinutes === null && isChinaLocation(resolved)) {
         timezone = DEFAULT_CHINA_TIMEZONE;
       }
@@ -66,7 +67,8 @@ export const buildBaziCacheKey = (data) => {
     }
   }
 
-  const suffix = [];
+  // 旧版时区和经度算法的缓存不可复用。无时区、无地点的历史键保持不变。
+  const suffix = locationToken || timezone || timezoneOffsetMinutes !== null ? ['clock2'] : [];
   if (birthMinute) suffix.push(`m${birthMinute}`);
   if (locationToken) suffix.push(locationToken);
   if (timezoneOffsetMinutes !== null) suffix.push(`tz${timezoneOffsetMinutes}`);

@@ -16,6 +16,8 @@
  * 中文地名之间不写空格（"北京市"），所以归一化后仍是连写的一串 —— 匹配靠的是
  * 表里同时登记了"北京"和"北京市"两个键，以及下面按长度降序的子串兜底。
  */
+import { utcMillisFor } from '../utils/timezone.js';
+
 const normalizeLocationKey = (value) => {
   if (typeof value !== 'string') return '';
   return value
@@ -445,22 +447,14 @@ for (const entry of LOCATION_TABLE) {
   }
 }
 
-/**
- * 坐标是否落在中国用时范围（大陆+海南+台港澳的粗略包围盒）。
- * 朝鲜/日韩经度偏东已排除；印度等需靠城市表 region，裸坐标无法 100% 区分。
- */
-const isChinaCoordinates = (latitude, longitude) => {
-  const lat = Number(latitude);
-  const lon = Number(longitude);
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return false;
-  // 台湾
-  if (lon >= 119 && lon <= 122.5 && lat >= 21.5 && lat <= 25.5) return true;
-  // 港澳
-  if (lon >= 113.5 && lon <= 114.6 && lat >= 22.0 && lat <= 22.7) return true;
-  // 大陆（东至约 123°，避开首尔 126°+）
-  if (lon >= 73 && lon <= 123 && lat >= 18 && lat <= 54) return true;
-  return false;
-};
+// 仅在已知国内城市中心附近（各轴 0.05° 内）推断时区。其余坐标需要显式偏移。
+const isChinaCoordinates = (latitude, longitude) =>
+  LOCATION_TABLE.some(
+    (city) =>
+      !INTERNATIONAL_CITY_NAMES.has(city.name) &&
+      Math.abs(city.latitude - latitude) <= 0.05 &&
+      Math.abs(city.longitude - longitude) <= 0.05
+  );
 
 /**
  * 是否按中国时区体系处理该出生地。
@@ -562,7 +556,7 @@ const STATUS_HINT = {
     '改用 GET /api/locations 里列出的名称，或直接传 "纬度,经度"（如 "39.9042,116.4074"）。',
   'no-timezone':
     '出生地认出来了，但没有时区偏移，标准经线无从算起，真太阳时校正未生效，' +
-    '本次按钟表时间排盘。中国地点可省略时区（默认 Asia/Shanghai）；' +
+    '本次按钟表时间排盘。已知中国城市可省略时区（默认 Asia/Shanghai），其他坐标需给出时区；' +
     '海外地点必须传 timezone（如 "America/New_York"）或 timezoneOffsetMinutes。',
 };
 
@@ -628,12 +622,14 @@ const computeTrueSolarTime = ({
   // 1. Longitude Correction (4 minutes per degree from standard meridian)
   const offsetHours = timezoneOffsetMinutes / 60;
   const standardMeridian = offsetHours * 15;
-  const longitudeCorrection = (longitude - standardMeridian) * 4;
+  // 在日期变更线两侧选择离当地民用日最近的太阳日，避免人为回拨/前进整天。
+  const delta = longitude - standardMeridian;
+  const longitudeCorrection = (delta > 180 ? delta - 360 : delta < -180 ? delta + 360 : delta) * 4;
 
   // 2. 均时差（Equation of Time）：Spencer 一类的三角简化式（9.87 sin2B − 7.53 cosB − 1.5 sinB），
   //    全年与天文标准差在 ±1 分钟量级，对时柱（两小时一辰）足够；不是星历级精度，勿逐分强比对。
-  const baseUtc = Date.UTC(year, month - 1, day, hour, minute, 0);
-  const startOfYear = Date.UTC(year, 0, 1);
+  const baseUtc = utcMillisFor(year, month - 1, day, hour, minute, 0);
+  const startOfYear = utcMillisFor(year, 0, 1);
   const dayOfYear = Math.floor((baseUtc - startOfYear) / (24 * 60 * 60 * 1000)) + 1;
   const b = (360 / 365) * (dayOfYear - 81);
   const bRad = (b * Math.PI) / 180;

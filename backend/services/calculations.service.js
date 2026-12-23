@@ -12,9 +12,9 @@ import { Solar } from 'lunar-javascript';
 
 import { STEMS_MAP, BRANCHES_MAP, ELEMENTS } from '../constants/stems.js';
 import { withSchool } from '../constants/rulings.js';
-import { normalizeGender } from '../utils/validation.js';
+import { normalizeGender, parseBirthHour } from '../utils/validation.js';
 import { createInFlightDeduper } from '../lib/concurrency.js';
-import { buildBirthTimeMeta, getShanghaiWallClock } from '../utils/timezone.js';
+import { utcMillisFor, buildBirthTimeMeta, getShanghaiWallClock } from '../utils/timezone.js';
 import {
   buildBaziCacheKey,
   getCachedBaziCalculationAsync,
@@ -51,25 +51,20 @@ const BAZI_DAY_SECT = 2;
  * 把「某时区的墙钟数字」换算成 Asia/Shanghai 墙钟数字。
  * lunar-javascript 的节气表是东八区墙钟语义；海外出生必须先换到这个坐标系再排盘。
  *
- * 中国墙钟不二次换算：IANA 中国区或裸 +8。裸 +9 / 东京 / 首尔必须换算，
+ * 仅北京时区系列的 +9 夏令时归一。裸 +9 / 东京 / 首尔必须换算，
  * 否则会把日韩时间当中国排盘，交节日可错年柱。
  */
-const CHINA_IANA = /^(Asia\/(Shanghai|Chongqing|Harbin|Kashgar|Urumqi)|PRC)$/i;
+const CHINA_IANA = /^(Asia\/(Shanghai|Chongqing|Harbin)|PRC)$/i;
 
 /** 北京标准时。lunar-javascript 的节气表、国内排盘的时辰，都在这个坐标系上。 */
 const CHINA_STANDARD_OFFSET_MINUTES = 480;
 
 const isChinaIana = (timezone) => typeof timezone === 'string' && CHINA_IANA.test(timezone.trim());
 
-const isChinaWallClockInput = (data, offsetMinutes) => {
-  if (isChinaIana(data?.timezone)) return true;
-  return offsetMinutes === CHINA_STANDARD_OFFSET_MINUTES;
-};
-
 /** 墙钟整体平移若干分钟（跨日跨月由 Date 进位）。 */
 const shiftWallClock = (wall, minutes) => {
   const d = new Date(
-    Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, 0) + minutes * 60000
+    utcMillisFor(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, 0) + minutes * 60000
   );
   return {
     year: d.getUTCFullYear(),
@@ -80,27 +75,9 @@ const shiftWallClock = (wall, minutes) => {
   };
 };
 
-const wallClockToShanghai = (wall, offsetMinutes, data = {}) => {
-  if (!Number.isFinite(offsetMinutes)) return { ...wall };
-  if (isChinaWallClockInput(data, offsetMinutes)) return { ...wall };
-  const absMs =
-    Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, 0) -
-    offsetMinutes * 60 * 1000;
-  /**
-   * 参照系是**固定 UTC+8**，不是 IANA 的 Asia/Shanghai：lunar-javascript 的节气表按北京标准时给出，
-   * 1986–1991 夏季 IANA 会报 +9，若照它换算，一个裸 +9 偏移的输入（东京，或把当年夏令时墙钟
-   * 当作 +9 传进来）会被原样送回 —— 该减的一小时没减，交节日错月柱。
-   */
-  const shMs = absMs + CHINA_STANDARD_OFFSET_MINUTES * 60 * 1000;
-  const d = new Date(shMs);
-  return {
-    year: d.getUTCFullYear(),
-    month: d.getUTCMonth() + 1,
-    day: d.getUTCDate(),
-    hour: d.getUTCHours(),
-    minute: d.getUTCMinutes(),
-  };
-};
+// 节气表固定 UTC+8。时区名称不能替代实测偏移，尤其是新疆当地时间 UTC+6。
+const wallClockToShanghai = (wall, offsetMinutes) =>
+  shiftWallClock(wall, CHINA_STANDARD_OFFSET_MINUTES - offsetMinutes);
 
 // Collapse concurrent identical chart requests into one performCalculation. Without this,
 // a cold-cache burst (or a multi-instance stampede before Redis fills) pays N times the
@@ -175,13 +152,15 @@ export function buildPillar(ganChar, zhiChar) {
  *    `trueSolarTime: false` 可关。
  */
 export const resolveChartTime = (data) => {
+  const hour = parseBirthHour(data.birthHour);
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw new RangeError('Invalid birthHour');
   const minute = coerceInt(data.birthMinute) ?? 0;
 
   const clock = {
     year: data.birthYear,
     month: data.birthMonth,
     day: data.birthDay,
-    hour: data.birthHour || 0,
+    hour,
     minute,
   };
 
@@ -190,11 +169,13 @@ export const resolveChartTime = (data) => {
 
   // 中国为主：中国地点未给时区时默认北京时间，真太阳时才能落地
   let timezone = data.timezone;
-  let timezoneOffsetMinutes = data.timezoneOffsetMinutes;
+  const timezoneOffsetMinutes = data.timezoneOffsetMinutes;
   let timezoneDefaulted = false;
   const explicitTz =
     (typeof timezone === 'string' && timezone.trim()) ||
-    Number.isFinite(Number(timezoneOffsetMinutes));
+    (timezoneOffsetMinutes != null &&
+      timezoneOffsetMinutes !== '' &&
+      Number.isFinite(Number(timezoneOffsetMinutes)));
   if (!explicitTz && location && isChinaLocation(location) && data.trueSolarTime !== false) {
     timezone = DEFAULT_CHINA_TIMEZONE;
     timezoneDefaulted = true;
@@ -210,13 +191,16 @@ export const resolveChartTime = (data) => {
     timezoneOffsetMinutes,
   });
 
+  if (explicitTz && !Number.isFinite(meta.timezoneOffsetMinutes))
+    throw new RangeError('Invalid timezone');
+
   /**
    * 中国夏令时归一。1986–1991 年夏季全国墙钟拨快一小时，IANA 对那段时间的 Asia/Shanghai
    * 给出 +9。此前对中国 IANA 一律短路不换算，于是夏令时墙钟被原样拿去比东八区节气表、
    * 排时辰：1988-08-07 15:40（夏令时，标准时 14:40，立秋 15:20 之前）传 Asia/Shanghai
    * 会排成立秋后的庚申月、申时，而正解是己未月、未时。
    *
-   * 处理：偏移不等于 +8 的中国墙钟先减去多出的那一小时归一到北京标准时，之后一律按
+   * 处理：北京时区偏移为 +9 的墙钟先减去多出的那一小时归一到北京标准时，之后一律按
    * +8 / 120°E 走 —— 真太阳时的经度校正与此前按 +9 / 135°E 算的结果逐分相同，
    * 已给出生地的盘不受影响；不给地点只给时区的盘才会变（变成对的那张）。
    * 不给 timezone 的输入不动：那条路径按文档就是「输入即北京标准时」。
@@ -224,11 +208,7 @@ export const resolveChartTime = (data) => {
   let chartClock = clock;
   let offset = meta?.timezoneOffsetMinutes;
   let dstNormalized = null;
-  if (
-    Number.isFinite(offset) &&
-    offset !== CHINA_STANDARD_OFFSET_MINUTES &&
-    isChinaIana(timezone)
-  ) {
+  if (offset === CHINA_STANDARD_OFFSET_MINUTES + 60 && isChinaIana(timezone)) {
     const shiftMinutes = CHINA_STANDARD_OFFSET_MINUTES - offset;
     chartClock = shiftWallClock(clock, shiftMinutes);
     dstNormalized = {
@@ -241,10 +221,8 @@ export const resolveChartTime = (data) => {
     offset = CHINA_STANDARD_OFFSET_MINUTES;
   }
 
-  const effectiveData = { ...data, timezone, timezoneOffsetMinutes: offset };
   const locationResolution = describeLocationResolution({
-    ...effectiveData,
-    birthLocation: data.birthLocation,
+    ...data,
     timezoneOffsetMinutes: offset ?? null,
   });
   if (timezoneDefaulted && locationResolution.status === 'applied') {
@@ -267,9 +245,7 @@ export const resolveChartTime = (data) => {
    *   而 lunar-javascript 的节气表是东八区语义；若把经度回拨后的当地真太阳时拿去比东八区节气表，
    *   交节前后两小时内的西部或海外盘会被凭空拨回上一节气，错换年月柱并翻转大运顺逆。
    */
-  const termReference = hasTz
-    ? wallClockToShanghai(chartClock, offset, effectiveData)
-    : { ...chartClock };
+  const termReference = hasTz ? wallClockToShanghai(chartClock, offset) : { ...chartClock };
 
   const resolved = (wall, extra) => ({
     ...wall,
@@ -338,14 +314,7 @@ export const resolveChartTime = (data) => {
   });
 };
 
-export const performCalculation = (data) => {
-  // 性别必须已是 male/female；非法值不静默当女（会反转大运顺逆）
-  const gender = normalizeGender(data.gender);
-  if (!gender) {
-    throw new Error('gender must be male or female');
-  }
-  const chartTime = resolveChartTime(data);
-
+export const resolvePillarCalendars = (chartTime) => {
   // 显式钉死晚子时不换日，不依赖库默认 sect
   const buildEightChar = (t) => {
     const ec = Solar.fromYmdHms(t.year, t.month, t.day, t.hour, t.minute, 0)
@@ -369,6 +338,19 @@ export const performCalculation = (data) => {
 
   const eightChar = buildEightChar(chartTime);
   const termEightChar = sameFrame ? eightChar : buildEightChar(term);
+
+  return { eightChar, termEightChar };
+};
+
+export const performCalculation = (data) => {
+  // 性别必须已是 male/female；非法值不静默当女（会反转大运顺逆）
+  const gender = normalizeGender(data.gender);
+  if (!gender) {
+    throw new Error('gender must be male or female');
+  }
+  const chartTime = resolveChartTime(data);
+
+  const { eightChar, termEightChar } = resolvePillarCalendars(chartTime);
 
   // 年月柱看节气（绝对时刻），日时柱看当地时辰。各自的干支推导都在同一个对象内闭合：
   // 月干由年干起五虎遁、时干由日干起五鼠遁，跨对象取不会串。

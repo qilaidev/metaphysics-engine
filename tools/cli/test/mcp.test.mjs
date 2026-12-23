@@ -157,3 +157,29 @@ test('MCP callTool 在未启动本地栈且未配 BAZI_API_URL 时自动回退�
   const errPayload = JSON.parse(explicitFail.content[0].text);
   assert.equal(errPayload.exit, 3);
 });
+
+test('unknown hour reaches the embedded engine as date-only input', async () => {
+  const entry = toolsFor('capability').catalog.find((e) => e.path === 'calc bazi');
+  const result = await callTool(
+    entry,
+    { birth: '2024-02-04', gender: 'male', 'unknown-hour': true },
+    { env: { PORT: '65530', BAZI_API_URL: '', BACKEND_BASE_URL: '' } }
+  );
+  assert.equal(result.isError, false);
+  const { data } = JSON.parse(result.content[0].text);
+  assert.equal(data.minuteCount, 1440);
+  assert.deepEqual(data.varying.year, ['癸卯', '甲辰']);
+  assert.equal(
+    baziJson([
+      'calc',
+      'bazi',
+      '--birth',
+      '2024-02-04T00:00',
+      '--unknown-hour',
+      '--gender',
+      'male',
+      '--dry-run',
+    ]).code,
+    2
+  );
+});
