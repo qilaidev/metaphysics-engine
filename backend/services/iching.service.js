@@ -10,6 +10,7 @@
  * 口径真源：constants/rulings.js 的 ICHING_RULINGS。
  */
 
+import { lunarBoundaryNotice } from '../utils/civilDate.js';
 import { Solar } from 'lunar-javascript';
 
 import {
@@ -58,7 +59,8 @@ const applyChangingLines = (hexagram, changingLines = []) => {
 const deriveChangingLinesFromNumbers = (numbers) => {
   if (!Array.isArray(numbers) || numbers.length !== 3) return [];
   // Traditional Plum Blossom method: sum of numbers modulo 6 for changing line
-  const sum = numbers.reduce((total, value) => total + Number(value), 0);
+  // 先取余，避免三个安全整数相加后超出精确表示范围。
+  const sum = numbers.reduce((total, value) => total + (Number(value) % 6), 0);
   const changingLine = normalizeNumber(sum, 6);
   return changingLine ? [changingLine] : [];
 };
@@ -83,6 +85,7 @@ const buildTimeDivinationNumbers = (moment) => {
   const h = Number(moment.hour);
   if (![y, m, d, h].every(Number.isFinite)) return null;
 
+  const notice = lunarBoundaryNotice(y, m, d);
   const lunar = Solar.fromYmdHms(y, m, d, h, 0, 0).getLunar();
   const yearNumber = branchNumber(lunar.getYearZhi());
   const hourNumber = branchNumber(lunar.getTimeZhi());
@@ -98,6 +101,7 @@ const buildTimeDivinationNumbers = (moment) => {
     upperSum,
     lowerSum,
     lunar: {
+      ...(notice ? { notice } : {}),
       yearZhi: lunar.getYearZhi(),
       yearNumber,
       month: lunarMonth,

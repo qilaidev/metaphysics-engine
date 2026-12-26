@@ -9,7 +9,7 @@ import {
   resetHttpMetrics,
 } from '../services/httpMetrics.service.js';
 import { collectMetrics } from '../services/metrics.service.js';
-import { app } from '../server.js';
+import { httpServer as app } from './fixtures/httpServer.js';
 
 // Parses a single `name{labels} value` series out of the exposition text.
 const readSeries = (text, name) => {

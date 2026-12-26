@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import request from 'supertest';
-import { app } from '../server.js';
+import { httpServer as app } from './fixtures/httpServer.js';
+import { equationOfTimeMinutes } from '../services/solarTime.service.js';
 import { performCalculation } from '../services/calculations.service.js';
 import { resolveZoneOffsetForWallClock } from '../utils/timezone.js';
 
@@ -37,9 +38,11 @@ test('Asia/Urumqi UTC+6 is local civil time, not Beijing DST', () => {
   assert.equal(c.chartTime.dstNormalized, null);
 });
 test('nearby longitudes straddling a solar hour must not reuse a cached pillar', async () => {
+  // 固定 UTC 瞬时，选择恰好抵消均时差的经度两侧，确保相邻坐标未被缓存键取整。
+  const edge = 120 - equationOfTimeMinutes(Date.UTC(2024, 0, 1, 3)) / 4;
   for (const [birthLocation, branch] of [
-    ['30,120.926285', '巳'],
-    ['30,120.926305', '午'],
+    ['30,' + (edge - 0.00001), '巳'],
+    ['30,' + (edge + 0.00001), '午'],
   ]) {
     const { body } = await post({
       birthMonth: 1,

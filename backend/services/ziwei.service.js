@@ -14,7 +14,8 @@ import { BRANCHES_MAP } from '../constants/stems.js';
 import { STEMS } from '../constants/ganzhi.js';
 import { GUCHEN_GUASU } from '../constants/shensha.js';
 import { normalizeGender } from '../utils/validation.js';
-import { resolveDayForHour } from '../utils/civilDate.js';
+import { resolvePillarCalendars } from './calculations.service.js';
+import { lunarBoundaryNotice, resolveDayForHour } from '../utils/civilDate.js';
 import { withSchool } from '../constants/rulings.js';
 import { getFiveElementBureau } from './ganzhi.service.js';
 import {
@@ -247,9 +248,17 @@ export const calculateZiweiChart = (data) => {
     0
   );
   const lunar = solar.getLunar();
-  const eightChar = Solar.fromYmdHms(birthYear, birthMonth, birthDay, effectiveHour, 0, 0)
-    .getLunar()
-    .getEightChar();
+  // 仅供对照的节气干支也要保留分秒。安星仍只看当地农历和所选晚子规则。
+  const { eightChar, termEightChar } = resolvePillarCalendars({
+    year: birthYear,
+    month: birthMonth,
+    day: birthDay,
+    hour: effectiveHour,
+    minute: data.birthMinute ?? 0,
+    second: data.birthSecond,
+    termReference: data.termReference,
+  });
+  const notice = lunarBoundaryNotice(effectiveCivil.year, effectiveCivil.month, effectiveCivil.day);
 
   // lunar-javascript 用**负数月份**表示闰月：闰二月 = -2。这个约定有两个后果，
   // 都必须显式处理，否则闰月出生的盘会静默算错：
@@ -546,6 +555,7 @@ export const calculateZiweiChart = (data) => {
     gender: gender || null,
     lateZi: lateZiMode,
     lunar: {
+      ...(notice ? { notice } : {}),
       year: lunarYear,
       month: lunarMonth,
       day: lunarDay,
@@ -555,8 +565,8 @@ export const calculateZiweiChart = (data) => {
       /** 排盘实际用的月支（农历月建，正月寅），与下面节气月柱在春节～立春窗口可能不同。 */
       monthBranchUsed: monthBranch,
       /** 以下四柱取自节气八字，供对照；紫微安星不用它们。 */
-      monthStem: eightChar.getMonthGan(),
-      monthBranch: eightChar.getMonthZhi(),
+      monthStem: termEightChar.getMonthGan(),
+      monthBranch: termEightChar.getMonthZhi(),
       dayStem: eightChar.getDayGan(),
       dayBranch: eightChar.getDayZhi(),
       timeStem: eightChar.getTimeGan(),

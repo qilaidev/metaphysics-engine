@@ -16,6 +16,7 @@
  * 中文地名之间不写空格（"北京市"），所以归一化后仍是连写的一串 —— 匹配靠的是
  * 表里同时登记了"北京"和"北京市"两个键，以及下面按长度降序的子串兜底。
  */
+import { equationOfTimeMinutes } from '../utils/apparentSky.js';
 import { utcMillisFor } from '../utils/timezone.js';
 
 const normalizeLocationKey = (value) => {
@@ -499,7 +500,7 @@ const SUBSTRING_KEYS = [...KNOWN_LOCATIONS.keys()]
  */
 const parseCoordinatePair = (value) => {
   if (typeof value !== 'string') return null;
-  const match = value.match(/(-?\d{1,3}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)/);
+  const match = value.match(/^\s*([+-]?\d{1,3}(?:\.\d+)?)\s*,\s*([+-]?\d{1,3}(?:\.\d+)?)\s*$/);
   if (!match) return null;
   const first = Number(match[1]);
   const second = Number(match[2]);
@@ -602,12 +603,15 @@ const listKnownLocations = () =>
     longitude: entry.longitude,
   })).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
 
+export { equationOfTimeMinutes };
+
 const computeTrueSolarTime = ({
   birthYear,
   birthMonth,
   birthDay,
   birthHour,
   birthMinute = 0,
+  birthSecond,
   timezoneOffsetMinutes,
   longitude,
 }) => {
@@ -626,20 +630,15 @@ const computeTrueSolarTime = ({
   const delta = longitude - standardMeridian;
   const longitudeCorrection = (delta > 180 ? delta - 360 : delta < -180 ? delta + 360 : delta) * 4;
 
-  // 2. 均时差（Equation of Time）：Spencer 一类的三角简化式（9.87 sin2B − 7.53 cosB − 1.5 sinB），
-  //    全年与天文标准差在 ±1 分钟量级，对时柱（两小时一辰）足够；不是星历级精度，勿逐分强比对。
-  const baseUtc = utcMillisFor(year, month - 1, day, hour, minute, 0);
-  const startOfYear = utcMillisFor(year, 0, 1);
-  const dayOfYear = Math.floor((baseUtc - startOfYear) / (24 * 60 * 60 * 1000)) + 1;
-  const b = (360 / 365) * (dayOfYear - 81);
-  const bRad = (b * Math.PI) / 180;
-  const eotCorrection = 9.87 * Math.sin(2 * bRad) - 7.53 * Math.cos(bRad) - 1.5 * Math.sin(bRad);
-
+  const baseUtc = utcMillisFor(year, month - 1, day, hour, minute, birthSecond ?? 0);
+  const eotCorrection = equationOfTimeMinutes(baseUtc - timezoneOffsetMinutes * 60000);
   const totalCorrectionMinutes = longitudeCorrection + eotCorrection;
   const correctedDate = new Date(baseUtc + totalCorrectionMinutes * 60000);
 
   return {
     applied: true,
+    eotModel: 'apparent-solar-hour-angle',
+    extrapolated: year < 1901 || year > 2100,
     correctionMinutes: Math.round(totalCorrectionMinutes * 100) / 100,
     longitudeCorrection: Math.round(longitudeCorrection * 100) / 100,
     eotCorrection: Math.round(eotCorrection * 100) / 100,
@@ -650,6 +649,7 @@ const computeTrueSolarTime = ({
       day: correctedDate.getUTCDate(),
       hour: correctedDate.getUTCHours(),
       minute: correctedDate.getUTCMinutes(),
+      ...(birthSecond === undefined ? {} : { second: correctedDate.getUTCSeconds() }),
     },
   };
 };

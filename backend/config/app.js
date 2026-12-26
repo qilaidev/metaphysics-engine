@@ -112,6 +112,7 @@ export const initAppConfig = () => {
 
   return {
     PORT,
+    OPENAPI_BASE_URL: serverConfig.openApiBaseUrl,
     JSON_BODY_LIMIT,
     MAX_URL_LENGTH,
     RATE_LIMIT_WINDOW_MS,

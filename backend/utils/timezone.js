@@ -115,6 +115,7 @@ const buildBirthTimeMeta = ({
   birthDay,
   birthHour,
   birthMinute,
+  birthSecond = 0,
   timezone,
   timezoneOffsetMinutes,
 }) => {
@@ -129,7 +130,7 @@ const buildBirthTimeMeta = ({
 
   const offsetFromPayload = parseTimezoneOffsetMinutes(timezoneOffsetMinutes);
   const offsetFromLabel = parseTimezoneOffsetMinutes(timezone);
-  const wallAsUtcMs = utcMillisFor(year, month - 1, day, hour, minute, 0);
+  const wallAsUtcMs = utcMillisFor(year, month - 1, day, hour, minute, birthSecond);
   const offsetFromZone =
     offsetFromPayload === null && offsetFromLabel === null
       ? resolveZoneOffsetForWallClock(timezone, wallAsUtcMs)

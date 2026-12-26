@@ -53,8 +53,8 @@ const presniffOutputMode = (argv) => {
   const stop = argv.indexOf('--');
   const scope = stop >= 0 ? argv.slice(0, stop) : argv;
   return {
-    json: scope.includes('--json'),
-    quiet: scope.includes('--quiet') || scope.includes('-q'),
+    json: scope.includes('--json') || scope.includes('--json=true'),
+    quiet: scope.includes('--quiet=true') || scope.includes('--quiet') || scope.includes('-q'),
   };
 };
 
@@ -119,7 +119,17 @@ export const main = async (argv) => {
     });
     return typeof code === 'number' ? code : EXIT.OK;
   } catch (error) {
-    if (error instanceof CliError) return out.fail(error);
+    if (error instanceof CliError) {
+      if (
+        !error.next?.startsWith('bazi ') &&
+        [EXIT.USAGE, EXIT.REMOTE, EXIT.RETRYABLE].includes(error.exit)
+      ) {
+        error.hint =
+          [error.hint, error.next].filter(Boolean).join(' ') || '请按帮助中的示例核对参数。';
+        error.next = ['bazi', ...commandPath, '--help'].join(' ');
+      }
+      return out.fail(error);
+    }
     // 非预期异常：不吞掉，但仍然按契约格式输出，Agent 才能统一处理。
     return out.fail(
       new CliError(error?.message || String(error), {

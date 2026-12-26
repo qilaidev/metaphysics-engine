@@ -2,9 +2,25 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import request from 'supertest';
 
-import { app } from '../server.js';
+import { httpServer as app } from './fixtures/httpServer.js';
 
 describe('HTTP routes and controllers coverage', () => {
+  it('sends HTTP tests to the engine on its bound loopback address', async () => {
+    assert.equal(app.address()?.address, '127.0.0.1');
+    const response = await request(app)
+      .get('/live')
+      .set('X-Request-ID', 'loopback-test')
+      .expect(200);
+    assert.equal(response.headers['x-request-id'], 'loopback-test');
+    assert.equal(response.body.service, 'metaphysics-engine-backend');
+  });
+
+  it('GET /api-docs.json follows the configured public URL or local port', async () => {
+    const response = await request(app).get('/api-docs.json').expect(200);
+    const url = process.env.BACKEND_BASE_URL || `http://localhost:${process.env.PORT || 4000}`;
+    assert.equal(response.body.servers[0].url, url);
+  });
+
   it('GET /api/system/cache-status reports redis and baziCache status', async () => {
     const res = await request(app).get('/api/system/cache-status').expect(200);
     assert.ok(res.body.redis);

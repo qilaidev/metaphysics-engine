@@ -3,7 +3,7 @@
  *
  * 口径真源：constants/rulings.js（SHARED_RULINGS + BAZI_RULINGS）。
  * - 晚子时不换日（库默认，无开关）
- * - 节气交节精确到分（库 + jieqi.service 共用）
+ * - 节气交节按秒比较（库 + jieqi.service 共用）
  * - 给齐出生地与时区时默认用真太阳时；trueSolarTime:false 退回钟表时间
  * - 断命层（藏干加权/旺衰/用神）在 bazi.service，结果挂在 analysis
  */
@@ -20,6 +20,7 @@ import {
   getCachedBaziCalculationAsync,
   setBaziCacheEntry,
 } from './cache.service.js';
+import { boundaryNotice, solarTermCalendar } from './jieqi.service.js';
 import { analyzeChart, getTenGod } from './bazi.service.js';
 import { getNayin, detectBranchRelations } from './ganzhi.service.js';
 import {
@@ -64,7 +65,8 @@ const isChinaIana = (timezone) => typeof timezone === 'string' && CHINA_IANA.tes
 /** 墙钟整体平移若干分钟（跨日跨月由 Date 进位）。 */
 const shiftWallClock = (wall, minutes) => {
   const d = new Date(
-    utcMillisFor(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, 0) + minutes * 60000
+    utcMillisFor(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second ?? 0) +
+      minutes * 60000
   );
   return {
     year: d.getUTCFullYear(),
@@ -72,6 +74,7 @@ const shiftWallClock = (wall, minutes) => {
     day: d.getUTCDate(),
     hour: d.getUTCHours(),
     minute: d.getUTCMinutes(),
+    ...(wall.second === undefined ? {} : { second: d.getUTCSeconds() }),
   };
 };
 
@@ -156,12 +159,16 @@ export const resolveChartTime = (data) => {
   if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw new RangeError('Invalid birthHour');
   const minute = coerceInt(data.birthMinute) ?? 0;
 
+  const second = data.birthSecond;
+  if (second !== undefined && (!Number.isInteger(second) || second < 0 || second > 59))
+    throw new RangeError('Invalid birthSecond');
   const clock = {
     year: data.birthYear,
     month: data.birthMonth,
     day: data.birthDay,
     hour,
     minute,
+    ...(second === undefined ? {} : { second }),
   };
 
   const location =
@@ -187,6 +194,7 @@ export const resolveChartTime = (data) => {
     birthDay: data.birthDay,
     birthHour: data.birthHour,
     birthMinute: minute,
+    birthSecond: second,
     timezone,
     timezoneOffsetMinutes,
   });
@@ -277,6 +285,7 @@ export const resolveChartTime = (data) => {
     birthDay: chartClock.day,
     birthHour: chartClock.hour,
     birthMinute: chartClock.minute,
+    birthSecond: chartClock.second,
     timezoneOffsetMinutes: offset,
     longitude: location.longitude,
   });
@@ -293,6 +302,8 @@ export const resolveChartTime = (data) => {
       correctionMinutes: Math.round((corrected.correctionMinutes + dstShift) * 100) / 100,
       longitudeCorrection: corrected.longitudeCorrection,
       eotCorrection: corrected.eotCorrection,
+      eotModel: corrected.eotModel,
+      extrapolated: corrected.extrapolated,
       /** 夏令时归一那一截；非夏令时为 0。 */
       dstCorrection: dstShift,
       timezoneDefaulted: timezoneDefaulted ? DEFAULT_CHINA_TIMEZONE : null,
@@ -317,7 +328,7 @@ export const resolveChartTime = (data) => {
 export const resolvePillarCalendars = (chartTime) => {
   // 显式钉死晚子时不换日，不依赖库默认 sect
   const buildEightChar = (t) => {
-    const ec = Solar.fromYmdHms(t.year, t.month, t.day, t.hour, t.minute, 0)
+    const ec = Solar.fromYmdHms(t.year, t.month, t.day, t.hour, t.minute, t.second ?? 0)
       .getLunar()
       .getEightChar();
     if (typeof ec.setSect === 'function') ec.setSect(BAZI_DAY_SECT);
@@ -326,7 +337,7 @@ export const resolvePillarCalendars = (chartTime) => {
 
   /**
    * 日时柱按**当地**时刻，年月柱与大运按换算到东八区的时刻 —— 见 resolveChartTime。
-   * 中国墙钟两者是同一时刻，此时复用同一个 eightChar，国内路径与从前逐字节一致。
+   * 当两套墙钟完全相同，复用同一个 eightChar。
    */
   const term = chartTime.termReference || chartTime;
   const sameFrame =
@@ -334,12 +345,47 @@ export const resolvePillarCalendars = (chartTime) => {
     term.month === chartTime.month &&
     term.day === chartTime.day &&
     term.hour === chartTime.hour &&
-    term.minute === chartTime.minute;
+    term.minute === chartTime.minute &&
+    term.second === chartTime.second;
 
   const eightChar = buildEightChar(chartTime);
   const termEightChar = sameFrame ? eightChar : buildEightChar(term);
 
   return { eightChar, termEightChar };
+};
+
+export const chartTimeFields = (time) => {
+  const {
+    year,
+    month,
+    day,
+    hour,
+    minute,
+    second,
+    termReference,
+    dstNormalized,
+    trueSolarTime,
+    locationResolution,
+  } = time;
+  const { currentJie, nextJie } = solarTermCalendar(termReference);
+  const monthNotice = boundaryNotice(termReference, currentJie, nextJie);
+  // 未给秒而该分钟内换柱，提醒调用方核对秒数。中气不改变月柱。
+  const minuteAmbiguous =
+    termReference.second === undefined &&
+    ['year', 'month', 'day', 'hour', 'minute'].every((k) => nextJie.at[k] === termReference[k]);
+  return {
+    monthBoundary: {
+      currentJie,
+      nextJie,
+      minuteAmbiguous,
+      ...(monthNotice ? { notice: monthNotice } : {}),
+    },
+    used: { year, month, day, hour, minute, ...(second === undefined ? {} : { second }) },
+    termReference,
+    dstNormalized,
+    trueSolarTime,
+    locationResolution,
+  };
 };
 
 export const performCalculation = (data) => {
@@ -521,28 +567,7 @@ export const performCalculation = (data) => {
     luckCycles,
     luckStart,
     analysis: analyzeChart(pillars, { hemisphere }),
-    chartTime: {
-      used: {
-        year: chartTime.year,
-        month: chartTime.month,
-        day: chartTime.day,
-        hour: chartTime.hour,
-        minute: chartTime.minute,
-      },
-      /**
-       * 输入民用绝对瞬时换算成的东八区标准墙钟（不含当地真太阳时经度/均时差偏移）——
-       * 年柱、月柱与起运交节均拿它比对东八区节气表；日时柱则按 `used`（当地真太阳时）定。
-       */
-      termReference: chartTime.termReference || null,
-      /** 中国夏令时（1986–1991）归一记录：输入墙钟、归一后的标准时、平移分钟数。非夏令时为 null。 */
-      dstNormalized: chartTime.dstNormalized || null,
-      trueSolarTime: chartTime.trueSolarTime,
-      /**
-       * 出生地为什么没能参与排盘 —— `trueSolarTime: null` 把「没填」「关掉了」
-       * 「填了但认不出」压成了同一个值，只有最后一种需要调用方改输入。
-       */
-      locationResolution: chartTime.locationResolution,
-    },
+    chartTime: chartTimeFields(chartTime),
   });
 };
 
@@ -632,6 +657,13 @@ export const getBaziCalculationWithMeta = async (data, { bypassCache = false } =
 
 export const getBaziCalculation = async (data, options = {}) => {
   const { result } = await getBaziCalculationWithMeta(data, options);
+  // 坐标相同可共用计算结果，地点别名与时区默认提示只属于本次请求。
+  if (
+    !result.chartTime?.monthBoundary ||
+    data.birthLocation ||
+    result.chartTime.locationResolution?.input
+  )
+    return { ...result, chartTime: chartTimeFields(resolveChartTime(data)) };
   return result;
 };
 
@@ -640,8 +672,8 @@ export const calculateDailyPillars = (date) => {
     date instanceof Date
       ? Solar.fromYmd(date.getFullYear(), date.getMonth() + 1, date.getDate())
       : (() => {
-          const sh = getShanghaiWallClock();
-          return Solar.fromYmd(sh.year, sh.month, sh.day);
+          const civil = date ?? getShanghaiWallClock();
+          return Solar.fromYmd(civil.year, civil.month, civil.day);
         })();
   const lunar = solar.getLunar();
   const eightChar = lunar.getEightChar();
@@ -652,7 +684,7 @@ export const calculateDailyPillars = (date) => {
   return {
     // 干支按 date 的本地年月日算出，date 字段就必须同样用本地日期。
     // 走 toISOString 会在 UTC 之东的时区把日期整体退一天，与干支自相矛盾。
-    date: `${solar.getYear()}-${String(solar.getMonth()).padStart(2, '0')}-${String(
+    date: `${String(solar.getYear()).padStart(4, '0')}-${String(solar.getMonth()).padStart(2, '0')}-${String(
       solar.getDay()
     ).padStart(2, '0')}`,
     stem: dayPillar.stem,

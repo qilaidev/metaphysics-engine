@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 
+import { paths, readEnvFile } from '../src/core/context.mjs';
 import { rootCommand } from '../src/main.mjs';
 import { callTool, closeEmbeddedEngine } from '../src/commands/mcp.mjs';
 import { buildTools, argvForToolCall, INVOCATION } from '../src/core/toolSchema.mjs';
@@ -136,10 +137,12 @@ test('MCP callTool 在未启动本地栈且未配 BAZI_API_URL 时自动回退�
   assert.ok(bazi);
 
   // 用不可监听的高位空闲端口模拟默认本地栈未起（不碰真实 4000 端口）
+  const defaults = readEnvFile(paths.envExample);
+  assert.equal(defaults.BACKEND_BASE_URL, '', '开发模板不能固定端口或阻止进程内回退');
   const fallbackRes = await callTool(
     bazi,
     { birth: '2024-02-04T18:00', gender: 'male', location: 'Urumqi', timezone: 'Asia/Shanghai' },
-    { env: { PORT: '65530', BAZI_API_URL: '', BACKEND_BASE_URL: '' } }
+    { env: { PORT: '65530', BAZI_API_URL: '', BACKEND_BASE_URL: defaults.BACKEND_BASE_URL } }
   );
   assert.equal(fallbackRes.isError, false, '默认本地栈未起时应自动回退进程内引擎完成排盘');
   const parsed = JSON.parse(fallbackRes.content[0].text);
@@ -182,4 +185,21 @@ test('unknown hour reaches the embedded engine as date-only input', async () => 
     ]).code,
     2
   );
+});
+
+test('MCP 在拼接 argv 前拒绝错拼、类型冲突和充当选项的位置参数', async () => {
+  const entries = toolsFor('all').catalog;
+  for (const [path, args] of [
+    ['calc bazi', { birth: '2024-02-04T16:27', gender: 'male', timezome: 'UTC' }],
+    ['calc qimen', { hour: false }],
+    ['env init', { yes: 'false', 'dry-run': true }],
+    ['calc zodiac', { sign: '--help' }],
+  ]) {
+    const result = await callTool(
+      entries.find((e) => e.path === path),
+      args
+    );
+    assert.equal(result.isError, true);
+    assert.equal(JSON.parse(result.content[0].text).exit, 2);
+  }
 });

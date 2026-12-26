@@ -104,6 +104,7 @@ export const callApi = async (
   const url = `${base}${path}`;
 
   let response;
+  let raw;
   try {
     response = await fetch(url, {
       method,
@@ -119,6 +120,7 @@ export const callApi = async (
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
+    raw = await response.text();
   } catch (error) {
     // 超时和连不上要分开：前者原样重试有意义，后者得先把引擎拉起来。
     if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
@@ -128,6 +130,11 @@ export const callApi = async (
         details: { method, path, url, timeoutMs },
       });
     }
+    if (response)
+      throw retryableError('读取引擎响应中断', {
+        details: { method, path },
+        hint: '请检查网络后重试。',
+      });
     throw envError(`连不上算法引擎 ${base}`, {
       hint: '引擎是常驻进程，CLI 只是它的客户端 —— 进程没起来就什么都算不了。',
       next: 'bazi stack up',
@@ -135,7 +142,6 @@ export const callApi = async (
     });
   }
 
-  const raw = await response.text();
   let parsed = null;
   if (raw) {
     try {
@@ -149,7 +155,7 @@ export const callApi = async (
     throw mapHttpFailure({ response, body: parsed, base, method, path });
   }
 
-  if (parsed === null && raw) {
+  if (parsed === null || typeof parsed !== 'object') {
     throw new CliError('引擎返回了非 JSON 响应', {
       exit: EXIT.FAILED,
       code: 'bad_response',
@@ -159,55 +165,51 @@ export const callApi = async (
     });
   }
 
-  return parsed ?? {};
+  return parsed;
 };
 
 // ------------------------------------------------------------------ 入参解析
 
-const pad = (n) => String(n).padStart(2, '0');
+export const parseDate = (raw, flag = '--date') => {
+  const match = String(raw).match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (!match) throw usageError(`${flag} 需要 YYYY-MM-DD 格式`);
+  const [year, month, day] = match.slice(1).map(Number);
+  const check = new Date(0);
+  check.setUTCFullYear(year, month - 1, day);
+  if (
+    year < 1 ||
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  )
+    throw usageError(`${flag} 日期不存在：${raw}`);
+  return { year, month, day };
+};
 
-/**
- * `--birth 1990-05-20T14:30` -> 拆成引擎要的 birthYear/Month/Day/Hour/Minute。
- *
- * 时辰是必填的，不接受只给日期：八字的时柱、紫微的命宫都由出生时刻决定，
- * 缺了它算出来的不是"精度低一点的盘"，而是另一张盘。与其默认补 00:00
- * 悄悄给出一个错的结果，不如在这里拒绝。
- */
+/** 常规排盘必须有小时和分钟。保留显式 :00，以区别秒数未知。 */
 export const parseBirth = (raw, { flag = '--birth' } = {}) => {
   const value = String(raw ?? '').trim();
-  const matched = value.match(/^(\d{1,4})-(\d{1,2})-(\d{1,2})[T ](\d{1,2}):(\d{2})(?::\d{2})?$/);
+  const matched = value.match(/^(\d{1,4})-(\d{1,2})-(\d{1,2})[T ](\d{1,2}):(\d{2})(?::(\d{2}))?$/);
   if (!matched) {
     throw usageError(`${flag} 格式不对："${value}"`, {
-      next: `用 YYYY-MM-DDTHH:mm，例如 ${flag} 1990-05-20T14:30`,
-      details: { received: value, expected: 'YYYY-MM-DDTHH:mm' },
+      next: `用 YYYY-MM-DDTHH:mm[:ss]，例如 ${flag} 1990-05-20T14:30`,
+      details: { received: value, expected: 'YYYY-MM-DDTHH:mm[:ss]' },
     });
   }
 
-  const [, y, mo, d, h, mi] = matched;
+  const [, y, mo, d, h, mi, sec] = matched;
   const birth = {
     birthYear: Number(y),
     birthMonth: Number(mo),
     birthDay: Number(d),
     birthHour: Number(h),
     birthMinute: Number(mi),
+    ...(sec === undefined ? {} : { birthSecond: Number(sec) }),
   };
 
-  // 日历合法性交给引擎的 validateBaziInput 做最终判定，这里只拦明显越界的，
-  // 好让"2月30号"这类错误在本地就报出来，不用往返一次。
-  const probe = new Date(0);
-  probe.setUTCFullYear(birth.birthYear, birth.birthMonth - 1, birth.birthDay);
-  probe.setUTCHours(birth.birthHour, birth.birthMinute, 0, 0);
-  const roundTrips =
-    birth.birthYear >= 1 &&
-    probe.getUTCFullYear() === birth.birthYear &&
-    probe.getUTCMonth() === birth.birthMonth - 1 &&
-    probe.getUTCDate() === birth.birthDay &&
-    probe.getUTCHours() === birth.birthHour;
-  if (!roundTrips) {
-    throw usageError(
-      `${flag} 不是一个真实存在的时刻：${birth.birthYear}-${pad(birth.birthMonth)}-${pad(birth.birthDay)} ${pad(birth.birthHour)}:${pad(birth.birthMinute)}`,
-      { next: `核对日期后重试，例如 ${flag} 1990-05-20T14:30`, details: birth }
-    );
+  parseDate([y.padStart(4, '0'), mo, d].join('-'), flag);
+  if (birth.birthHour > 23 || birth.birthMinute > 59 || (birth.birthSecond ?? 0) > 59) {
+    throw usageError(`${flag} 时刻超出范围：${value}`, { details: birth });
   }
 
   return birth;
@@ -229,7 +231,10 @@ export const parseGender = (raw, { flag = '--gender' } = {}) => {
 };
 
 /** 出生信息那几个可选项各处都一样，集中在这里拼，避免每条命令抄一遍。 */
-export const buildBirthPayload = (flags, { requireGender = true, unknownHour = false } = {}) => {
+export const buildBirthPayload = (
+  flags,
+  { requireGender = true, unknownHour = false, flag = '--birth' } = {}
+) => {
   if (flags.birth === undefined) {
     throw usageError('缺少 --birth', {
       next: 'bazi calc bazi --birth 1990-05-20T14:30 --gender male --json',
@@ -238,7 +243,7 @@ export const buildBirthPayload = (flags, { requireGender = true, unknownHour = f
   if (unknownHour && !/^\d{1,4}-\d{1,2}-\d{1,2}$/.test(flags.birth.trim())) {
     throw usageError('--unknown-hour 要求 --birth 只传日期 YYYY-MM-DD');
   }
-  const payload = parseBirth(unknownHour ? flags.birth.trim() + 'T00:00' : flags.birth);
+  const payload = parseBirth(unknownHour ? flags.birth.trim() + 'T00:00' : flags.birth, { flag });
   if (unknownHour) {
     delete payload.birthHour;
     delete payload.birthMinute;
@@ -246,14 +251,27 @@ export const buildBirthPayload = (flags, { requireGender = true, unknownHour = f
   }
 
   if (requireGender || flags.gender !== undefined) {
-    payload.gender = parseGender(flags.gender);
+    payload.gender = parseGender(flags.gender, {
+      flag: flag === '--birth' ? '--gender' : flag + '-gender',
+    });
   }
+  if (flags.timezone !== undefined && flags['tz-offset'] !== undefined)
+    throw usageError('--timezone 与 --tz-offset 只能选一个');
   if (flags.location !== undefined) payload.birthLocation = flags.location;
   if (flags.timezone !== undefined) payload.timezone = flags.timezone;
   if (flags['tz-offset'] !== undefined) payload.timezoneOffsetMinutes = flags['tz-offset'];
   if (flags['no-true-solar-time']) payload.trueSolarTime = false;
 
   return payload;
+};
+
+export const TIMEOUT_FLAG = {
+  name: 'timeout',
+  type: 'number',
+  integer: true,
+  minimum: 1,
+  maximum: 2147483647,
+  summary: `请求超时毫秒数（默认 ${DEFAULT_TIMEOUT_MS}）`,
 };
 
 /**
@@ -268,7 +286,7 @@ export const BIRTH_FLAGS = [
     type: 'string',
     required: true,
     summary:
-      '出生时刻 YYYY-MM-DDTHH:mm（时辰必填；分钟不改时辰，但交节当日决定年月柱，给出生地时经真太阳时也可改时柱）',
+      '出生时刻 YYYY-MM-DDTHH:mm[:ss]（时辰必填；分钟不改时辰，但交节当日决定年月柱，给出生地时经真太阳时也可改时柱）',
   },
   {
     name: 'gender',
@@ -282,24 +300,27 @@ export const BIRTH_FLAGS = [
     type: 'string',
     summary:
       '出生地，中英文皆可（"北京" / "Beijing"）或坐标 "30.27,120.15"。' +
-      '中国地点缺省按 Asia/Shanghai 启用真太阳时；海外地点须同时给 --timezone',
+      '中国地点缺省按 Asia/Shanghai 启用真太阳时；海外地点请给 --timezone 或 --tz-offset',
   },
   {
     name: 'timezone',
     type: 'string',
-    summary: 'IANA 时区，如 Asia/Shanghai 或 America/New_York（海外地点做真太阳时与节气换算必填）',
+    summary: 'IANA 时区，如 Asia/Shanghai 或 America/New_York（按出生当天的历史偏移计算）',
   },
-  { name: 'tz-offset', type: 'number', summary: '时区偏移分钟数，与 --timezone 二选一' },
+  {
+    name: 'tz-offset',
+    type: 'number',
+    integer: true,
+    minimum: -840,
+    maximum: 840,
+    summary: '时区偏移分钟数，与 --timezone 二选一',
+  },
   {
     name: 'no-true-solar-time',
     type: 'boolean',
     summary: '关闭真太阳时校正，即使给了 --location 也强制按输入钟表时间排盘',
   },
-  {
-    name: 'timeout',
-    type: 'number',
-    summary: `请求超时毫秒数（默认 ${DEFAULT_TIMEOUT_MS}）`,
-  },
+  TIMEOUT_FLAG,
 ];
 
 export const resolveTimeout = (flags) =>

@@ -247,7 +247,7 @@ app.use('/api', apiRouter);
 
 // OpenAPI/Swagger documentation
 const openApiSpec = buildOpenApiSpec({
-  baseUrl: process.env.BACKEND_BASE_URL || 'http://localhost:4000',
+  baseUrl: appConfig.OPENAPI_BASE_URL,
 });
 const apiDocsGuards = IS_PRODUCTION ? [docsBasicAuth] : [];
 app.get('/api-docs.json', ...apiDocsGuards, (req, res) => res.json(openApiSpec));

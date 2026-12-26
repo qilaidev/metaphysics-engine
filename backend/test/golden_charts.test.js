@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import request from 'supertest';
 
-import { app } from '../server.js';
+import { httpServer as app } from './fixtures/httpServer.js';
 import { calculateZiweiChart, calculateFlowYear } from '../services/ziwei.service.js';
 import { performCalculation } from '../services/calculations.service.js';
 import { isValidCalendarDate } from '../utils/validation.js';

@@ -3,6 +3,7 @@ import express from 'express';
 
 import {
   parseBirthHour,
+  parseInteger,
   normalizeGender,
   isValidCalendarDate,
   isWhitespaceOnly,
@@ -28,9 +29,9 @@ const parseZiweiPayload = (body) => {
     return { ok: false, error: 'Whitespace-only input' };
   }
 
-  const year = Number(birthYear);
-  const month = Number(birthMonth);
-  const day = Number(birthDay);
+  const year = parseInteger(birthYear);
+  const month = parseInteger(birthMonth);
+  const day = parseInteger(birthDay);
   const hour = parseBirthHour(birthHour);
   const normalizedGender = normalizeGender(gender);
 
@@ -61,11 +62,16 @@ const parseZiweiPayload = (body) => {
 
   let minute = 0;
   if (body.birthMinute !== undefined && body.birthMinute !== null && body.birthMinute !== '') {
-    const parsedMinute = Number(body.birthMinute);
+    const parsedMinute = parseInteger(body.birthMinute);
     if (!Number.isInteger(parsedMinute) || parsedMinute < 0 || parsedMinute > 59) {
       return { ok: false, error: 'birthMinute must be an integer between 0 and 59' };
     }
     minute = parsedMinute;
+  }
+
+  const second = parseInteger(body.birthSecond);
+  if (body.birthSecond !== undefined && !(second >= 0 && second < 60)) {
+    return { ok: false, error: 'birthSecond must be an integer between 0 and 59' };
   }
 
   let timezoneOffsetMinutes = body.timezoneOffsetMinutes;
@@ -74,7 +80,7 @@ const parseZiweiPayload = (body) => {
     timezoneOffsetMinutes !== null &&
     timezoneOffsetMinutes !== ''
   ) {
-    const parsedOffset = Number(timezoneOffsetMinutes);
+    const parsedOffset = parseInteger(timezoneOffsetMinutes);
     if (!Number.isInteger(parsedOffset) || parsedOffset < -840 || parsedOffset > 840) {
       return { ok: false, error: 'timezoneOffsetMinutes must be an integer between -840 and 840' };
     }
@@ -118,6 +124,7 @@ const parseZiweiPayload = (body) => {
       birthDay: day,
       birthHour: hour,
       birthMinute: minute,
+      ...(body.birthSecond === undefined ? {} : { birthSecond: second }),
       gender: normalizedGender,
       birthLocation,
       timezone,
@@ -155,6 +162,9 @@ router.post('/calculate', (req, res) => {
       birthMonth: chartTime.month,
       birthDay: chartTime.day,
       birthHour: chartTime.hour,
+      birthMinute: chartTime.minute,
+      birthSecond: chartTime.second,
+      termReference: chartTime.termReference,
     });
     const timeMeta = chartTime.birthMeta || {
       timezoneOffsetMinutes: null,
@@ -173,7 +183,9 @@ router.post('/calculate', (req, res) => {
           day: chartTime.day,
           hour: chartTime.hour,
           minute: chartTime.minute,
+          ...(chartTime.second === undefined ? {} : { second: chartTime.second }),
         },
+        termReference: chartTime.termReference,
         dstNormalized: chartTime.dstNormalized || null,
         trueSolarTime: chartTime.trueSolarTime,
         locationResolution: chartTime.locationResolution,

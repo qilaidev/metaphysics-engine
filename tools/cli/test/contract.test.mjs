@@ -22,6 +22,12 @@ import { bazi, baziJson, ensureEnvFile } from './helpers.mjs';
 // 几条用例拿 `env init --force` 当"退 7 的命令"用，那道闸要 .env 存在才成立。
 before(ensureEnvFile);
 
+test('已有 .env 时重复 setup 成功并保留现有配置', () => {
+  const result = baziJson(['setup', '--skip-install']);
+  assert.equal(result.code, 0);
+  assert.deepEqual(result.payload.data.steps, [{ id: 'env', status: 'done', note: '已存在' }]);
+});
+
 const READONLY_COMMANDS = [
   [],
   ['help'],

@@ -48,7 +48,12 @@ export async function calculateUnknownHour(data) {
   let current, previousKey, locationResolution;
   const gender = data.gender === 'male' ? 1 : 0;
   const { unknownHour, ...date } = data;
-  if (!unknownHour || date.birthHour !== undefined || date.birthMinute !== undefined)
+  if (
+    !unknownHour ||
+    date.birthHour !== undefined ||
+    date.birthMinute !== undefined ||
+    date.birthSecond !== undefined
+  )
     throw new Error('Expected date only');
   for (let i = 0; i < 1440; i++) {
     if (i && i % 60 === 0) await yieldLoop();

@@ -10,7 +10,7 @@ import { GLOBAL_FLAGS, inheritContract } from './registry.mjs';
  *
  * 这个文件里**不出现任何命令名**：归属（capability / ops）、副作用、可复现性全部读命令
  * 自己的声明。这里曾经有过两张按命令名写死的表，代价是新增一条能力命令会被默认归成运维、
- * 于是静默不被导出，而整棵 calc 子树被一刀切标成"确定"也掩盖了 daily 恒不可复现这种真实差异。
+ * 于是静默不被导出，而整棵 calc 子树被一刀切标成"确定"也掩盖了 daily 不给日期时不可复现这种真实差异。
  */
 
 export const FORMATS = ['anthropic', 'openai', 'mcp'];
@@ -38,7 +38,9 @@ const collectLeaves = (node, path = [], inherited = {}) => {
 
 const schemaForSpec = (spec) => {
   const type = JSON_TYPE[spec.type] || 'string';
-  const property = { type };
+  const property = spec.integer
+    ? { type: 'integer', minimum: spec.minimum, maximum: spec.maximum }
+    : { type };
   if (type === 'array') property.items = { type: 'string' };
   if (spec.summary) property.description = spec.summary;
   // 数组的取值集合属于元素，挂在数组本身上等于要求整个数组等于某个枚举值
@@ -192,7 +194,8 @@ export const buildTools = ({ root, format, scope }) => {
       reproducibility: contract.reproducibility?.key ?? null,
       reproducibilityRequires: contract.reproducibility?.requires,
       parameters: parameters.map(
-        ({ property, kind: parameterKind, flag, index, variadic, required }) => ({
+        ({ property, kind: parameterKind, flag, index, variadic, required, schema }) => ({
+          type: schema.type,
           property,
           kind: parameterKind,
           flag,

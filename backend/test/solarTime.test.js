@@ -52,8 +52,9 @@ describe('solar time helpers', () => {
     });
     assert.ok(result?.applied);
     assert.equal(result.longitudeCorrection, 120);
-    assert.equal(result.eotCorrection, -3.71);
-    assert.equal(result.correctionMinutes, 116.29);
+    // Swiss Ephemeris 2.10.03，time_equ(2451545.0) * 1440。
+    assert.ok(Math.abs(result.eotCorrection - -3.28525524) < 0.006);
+    assert.equal(result.correctionMinutes, 120 + result.eotCorrection);
     assert.equal(result.corrected.hour, 13);
     assert.equal(result.corrected.minute, 56);
   });

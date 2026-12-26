@@ -1,10 +1,11 @@
-// Checks the five ways documentation goes stale without anyone noticing:
+// Checks ways documentation goes stale without anyone noticing:
 //
 //   1. a relative link pointing at a file that was renamed or deleted,
 //   2. an `npm run <script>` the package.json no longer defines,
 //   3. a `./bazi <command>` that is no longer in the command tree,
 //   4. an HTTP path in the OpenAPI snapshot that docs/api.md never mentions, and
-//   5. a ruling key in backend/constants/rulings.js that the skill's 口径 table omits.
+//   5. stale public metadata or a README that diverges from the API and MCP catalogs,
+//   6. a ruling key in backend/constants/rulings.js that the skill's 口径 table omits.
 //
 // The first four fail the same way: the reader (often an agent following a `next` field)
 // runs the command, gets exit 2 or a 404, and has no way to tell whether the docs or
@@ -146,17 +147,55 @@ if (commandPaths) {
 // updates itself, and the prose silently describes a smaller API than the one running.
 // Path-level coverage is all that can be checked mechanically; field-level accuracy is
 // still a review job.
-try {
-  const spec = JSON.parse(fs.readFileSync('docs/openapi.json', 'utf8'));
-  const apiDoc = fs.readFileSync('docs/api.md', 'utf8');
-
-  for (const route of Object.keys(spec.paths || {})) {
-    if (!apiDoc.includes(route)) {
-      fail('docs/api.md', 0, `OpenAPI path is not documented: ${route}`);
-    }
+const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+const paths = Object.keys(readJson('docs/openapi.json').paths);
+const apiDoc = fs.readFileSync('docs/api.md', 'utf8');
+for (const route of paths) {
+  if (!apiDoc.includes(route)) {
+    fail('docs/api.md', 0, `OpenAPI path is not documented: ${route}`);
   }
-} catch (error) {
-  console.warn(`note: skipping api.md coverage check (${error.message})`);
+}
+
+// --------------------------------------------------- public release metadata
+
+const { version } = readJson('package.json');
+for (const file of [
+  'backend/package.json',
+  'package-lock.json',
+  'backend/package-lock.json',
+  'codemeta.json',
+]) {
+  const manifest = readJson(file);
+  if (
+    manifest.version !== version ||
+    (file.endsWith('-lock.json') && manifest.packages[''].version !== version)
+  ) {
+    fail(file, 1, `release metadata must match package.json version ${version}`);
+  }
+}
+
+// The CLI's schema exporter is dependency-free, including before npm ci.
+const { tools } = JSON.parse(
+  execFileSync('node', ['tools/cli/bin/bazi.mjs', 'schema', '--format', 'mcp', '--json'], {
+    encoding: 'utf8',
+  })
+).data;
+const readOnlyCount = tools.filter((tool) => tool.annotations?.readOnlyHint).length;
+for (const file of ['README.md', 'README.en.md']) {
+  const source = fs.readFileSync(file, 'utf8');
+  const pathCount = source.match(/(\d+) (?:条路径|paths\b)/);
+  const toolCount = source.match(/(\d+) (?:个只读工具|read-only tools\b)/);
+  if (Number(pathCount?.[1]) !== paths.length)
+    fail(file, 1, `expected ${paths.length} OpenAPI paths`);
+  if (Number(toolCount?.[1]) !== readOnlyCount)
+    fail(file, 1, `expected ${readOnlyCount} read-only tools`);
+  for (const route of paths) {
+    if (!source.includes(' ' + route + '`')) fail(file, 1, `missing API route: ${route}`);
+  }
+  for (const tool of tools) {
+    const command = './' + tool.name.replaceAll('_', ' ');
+    if (!source.includes('`' + command + '`')) fail(file, 1, `missing CLI command: ${command}`);
+  }
 }
 
 // ------------------------------------------------------------ rulings coverage
@@ -193,5 +232,6 @@ if (failures.length > 0) {
 
 console.log(
   `docs check passed: ${docs.length} files, links + npm scripts + CLI commands resolve, ` +
-    'every OpenAPI path appears in docs/api.md, every ruling key appears in SKILL.md.'
+    `release ${version}, ${paths.length} OpenAPI paths, ${readOnlyCount} read-only tools, ` +
+    'and ruling keys verified.'
 );

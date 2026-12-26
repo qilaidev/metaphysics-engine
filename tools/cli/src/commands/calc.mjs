@@ -1,5 +1,5 @@
 import { defineCommand } from '../core/registry.mjs';
-import { usageError } from '../core/errors.mjs';
+import { CliError, usageError } from '../core/errors.mjs';
 import {
   BIRTH_FLAGS,
   GENDERS,
@@ -7,8 +7,10 @@ import {
   callApi,
   describeRequest,
   parseBirth,
+  parseDate,
   parseGender,
   resolveTimeout,
+  TIMEOUT_FLAG,
 } from '../core/apiClient.mjs';
 
 /**
@@ -19,6 +21,45 @@ import {
  * `curl localhost:4000/api/...`：既绕开了退出码契约，也绕开了"引擎没起来
  * 该怎么办"的处置逻辑，出错时只能拿到一段裸 HTTP 报文。
  */
+
+// 旧引擎对新增参数也可能返回 200。核对回显，避免将别的日期或分钟的盘当成成功结果。
+const requestChart = async (path, options) => {
+  const data = await callApi(path, options);
+  const { body } = options;
+  const requireEcho = (matches, field) => {
+    if (!matches)
+      throw new CliError('引擎未确认请求中的' + field, {
+        code: 'engine_time_mismatch',
+        hint: '请核对 CLI 与引擎版本。升级本地引擎后需要重启，远程实例请检查其接口版本。',
+        next: 'bazi stack status --json',
+      });
+  };
+  const checkBirth = (input, chart) => {
+    if (input?.birthSecond === undefined) return;
+    const time = chart?.chartTime;
+    const clock = time?.trueSolarTime?.clockTime ?? time?.used;
+    requireEcho(clock?.second === input.birthSecond, '出生秒数');
+  };
+  if (path.startsWith('/api/calendar/daily')) {
+    const query = new URLSearchParams(path.split('?')[1]);
+    if (query.has('date')) requireEcho(data.date === query.get('date'), '流日日期');
+    if (query.has('birthYear')) requireEcho(data.natalDay && data.chartTime, '本命信息');
+    if (query.has('birthSecond'))
+      checkBirth({ birthSecond: Number(query.get('birthSecond')) }, data);
+  } else if (path === '/api/fengshui/bazhai' && body.birthSecond !== undefined) {
+    requireEcho(data.lifeTrigram?.precision === 'second', '立春比较精度');
+  } else {
+    checkBirth(body, data);
+    checkBirth(body?.personA, data.personA);
+    checkBirth(body?.personB, data.personB);
+  }
+  if (body?.minute !== undefined) {
+    const date = data.castDate?.date ?? data.date;
+    requireEcho(date?.minute === body.minute, '起课分钟');
+    if (body.second !== undefined) requireEcho(date?.second === body.second, '起课秒数');
+  }
+  return data;
+};
 
 // ------------------------------------------------------------------ 渲染
 
@@ -40,6 +81,8 @@ const RELATION_CN = {
 const el = (value) => ELEMENT_CN[value] || value || '?';
 const rel = (value) => RELATION_CN[value] || value || '?';
 
+const relationLabel = (r) => r.cn?.replace(/Wood|Fire|Earth|Metal|Water/g, el) || '?';
+
 const PILLAR_ORDER = [
   ['year', '年柱'],
   ['month', '月柱'],
@@ -47,7 +90,9 @@ const PILLAR_ORDER = [
   ['hour', '时柱'],
 ];
 
-const renderPillars = (pillars) => {
+const pillarLabels = Object.fromEntries(PILLAR_ORDER);
+
+const renderPillars = (pillars, details) => {
   if (!pillars) return null;
   const lines = ['四柱:'];
   for (const [key, label] of PILLAR_ORDER) {
@@ -56,7 +101,18 @@ const renderPillars = (pillars) => {
     const chars = [pillar.charStem, pillar.charBranch].filter(Boolean).join('');
     const elements = [pillar.elementStem, pillar.elementBranch].filter(Boolean).map(el).join('/');
     // 罗马字转写（Geng Wu）对中文使用者是噪音，要拿它去 --json 里取 stem/branch
-    lines.push(`  ${label}  ${(chars || '--').padEnd(6)}${elements}`);
+    const info = details?.[key];
+    const hidden = info?.hiddenStems?.map((h) => h.stem + (h.tenGod?.cn || '')).join(' ');
+    lines.push(
+      [
+        `  ${label}  ${chars || '--'}  ${elements}`,
+        info?.stemTenGod?.cn,
+        info?.nayin?.name,
+        hidden && '藏 ' + hidden,
+      ]
+        .filter(Boolean)
+        .join('  ')
+    );
   }
   return lines.length > 1 ? lines.join('\n') : null;
 };
@@ -75,22 +131,49 @@ const renderFiveElements = (fiveElements) => {
  * 所以这里要把「实际用了几点」和「原始钟表几点」一并回显 —— 两者差一个时辰，
  * 盘就差一柱，而这件事不会以任何形式报错。
  */
-const renderSolarTime = (chartTime) => {
-  const solar = chartTime?.trueSolarTime;
-  if (!solar || !solar.applied) {
-    if (chartTime?.locationResolution?.status === 'disabled') {
-      return '真太阳时: 已显式关闭（--no-true-solar-time），四柱按钟表时间排';
-    }
-    return '真太阳时: 未校正（中国地点给 --location 即可，海外须兼给 --timezone），四柱按钟表时间排';
+const two = (value) => String(value ?? 0).padStart(2, '0');
+const formatDate = (d) => `${String(d.year).padStart(4, '0')}-${two(d.month)}-${two(d.day)}`;
+const formatWall = (d) =>
+  `${formatDate(d)} ${two(d.hour)}:${two(d.minute)}${d.second === undefined ? '' : ':' + two(d.second)}`;
+
+const renderSolarTime = (time) => {
+  if (!time?.used) return null;
+  const solar = time.trueSolarTime;
+  const status = time.locationResolution?.status;
+  const lines = [`排盘时刻 ${formatWall(time.used)}`];
+  if (solar?.applied) {
+    const site = solar.location;
+    const place = site?.cn || site?.name || [site?.latitude, site?.longitude].join(',');
+    lines.push(
+      `真太阳时 已校正 ${solar.correctionMinutes} 分钟（${place}，经度差 ${solar.longitudeCorrection}，均时差 ${solar.eotCorrection}）`
+    );
+    if (solar.clockTime)
+      lines.push(
+        `原始钟表 ${formatWall(solar.clockTime)}` +
+          (solar.timezoneDefaulted ? '（默认北京时间）' : '')
+      );
+    if (solar.extrapolated) lines.push('均时差超出近似模型的参考年代，临界时刻需另行核对。');
+  } else {
+    const reason = {
+      disabled: '已关闭',
+      unresolved: '地名未识别，未校正。可用 bazi calc locations 查地名或改传纬度,经度',
+      'no-timezone': '缺少时区，未校正。请补 --timezone 或 --tz-offset',
+      absent: '未提供地点，未校正',
+    };
+    lines.push('真太阳时 ' + (reason[status] || '未校正'));
   }
-  const place = solar.location?.name || '未知地点';
-  const minutes = solar.correctionMinutes;
-  const delta = typeof minutes === 'number' ? `${minutes > 0 ? '+' : ''}${minutes} 分钟` : '未知';
-  const used = chartTime.used;
-  const clock = solar.clockTime;
-  const usedText = used ? `${used.hour}:${String(used.minute ?? 0).padStart(2, '0')}` : '未知';
-  const clockText = clock ? `${clock.hour}:${String(clock.minute ?? 0).padStart(2, '0')}` : '未知';
-  return `真太阳时: 已校正 ${delta}（${place}）—— 排盘用的是 ${usedText}，钟表时间为 ${clockText}`;
+  if (time.dstNormalized) lines.push(`夏令时已归一 ${time.dstNormalized.shiftMinutes} 分钟`);
+  if (time.termReference) lines.push(`交节参照 ${formatWall(time.termReference)}（UTC+08:00）`);
+  const boundary = time.monthBoundary;
+  if (boundary) {
+    lines.push(
+      `月令区间 ${boundary.currentJie.name} ${boundary.currentJie.iso} 至 ${boundary.nextJie.name} ${boundary.nextJie.iso} 前`
+    );
+    if (boundary.notice) lines.push(boundary.notice);
+    if (boundary.minuteAmbiguous)
+      lines.push('提示 这一分钟内交节，当前按 00 秒计算。请核对出生秒数，年月柱可能变化。');
+  }
+  return lines.join('\n');
 };
 
 const renderUnknownHour = (data) => {
@@ -146,13 +229,27 @@ const renderBazi = (data) => {
   const tiaohou = a.tiaohou?.stems;
   const kp = a.keyPoints;
   return [
-    renderPillars(data.pillars),
+    renderPillars(data.pillars, a.pillarDetails),
     renderFiveElements(data.fiveElements),
+    a.weightedElements?.percent
+      ? '加权占比 ' +
+        Object.entries(a.weightedElements.percent)
+          .map(([key, value]) => el(key) + ' ' + value + '%')
+          .join('  ')
+      : null,
+    data.luckStart?.solarDate
+      ? `起运 ${data.luckStart.solarDate}（${data.luckStart.years}年${data.luckStart.months}月${data.luckStart.days}日${data.luckStart.hours}小时）`
+      : null,
+    data.luckCycles?.length
+      ? '大运 ' + data.luckCycles.map((c) => `${c.startYear} ${c.ganZhi}`).join('  ')
+      : null,
     kp
       ? `胎元 ${kp.taiYuan?.ganzhi || '?'}  胎息 ${kp.taiXi?.ganzhi || '?'}  命宫 ${kp.mingGong?.ganzhi || '?'}  身宫 ${kp.shenGong?.ganzhi || '?'}`
       : null,
     geju ? `格局: ${geju.cn}（${geju.basisCn}）` : null,
-    a.strength ? `旺衰: ${a.strength.levelCn}（同党占比 ${a.strength.ratio}）` : null,
+    a.strength
+      ? `旺衰: ${a.strength.levelCn}（同党占比 ${Number((100 * a.strength.ratio).toFixed(1))}%）`
+      : null,
     a.usefulGod
       ? `扶抑用神: ${a.usefulGod.favorable.map(el).join('/') || '（中和，扶抑分不出主次，看下一行调候）'}`
       : null,
@@ -173,6 +270,7 @@ const baziCommand = defineCommand({
   summary: '八字排盘：四柱、五行、十神、大运',
   description:
     '纯计算，不写任何状态。\n' +
+    '交节当秒起换柱，缺省为 00 秒。起运按分钟折算。\n' +
     '时间以中国为主：输入默认按北京时间墙钟。给了 --location 时表内中国城市默认按 Asia/Shanghai 做' +
     '**真太阳时**（西部可回拨两小时以上，足以改时柱）；传海外地点或坐标时请同时给 --timezone。\n' +
     '海外出生一张盘吃两个时刻：年月柱换算到东八区比节气（chartTime.termReference），' +
@@ -180,7 +278,7 @@ const baziCommand = defineCommand({
   flags: [
     ...BIRTH_FLAGS.map((f) =>
       f.name === 'birth'
-        ? { ...f, summary: '出生时刻 YYYY-MM-DDTHH:mm，搭配 --unknown-hour 时只传 YYYY-MM-DD' }
+        ? { ...f, summary: '出生时刻 YYYY-MM-DDTHH:mm[:ss]，搭配 --unknown-hour 时只传 YYYY-MM-DD' }
         : f
     ),
     {
@@ -218,7 +316,11 @@ const baziCommand = defineCommand({
     }
 
     out.step('向引擎请求八字排盘');
-    const data = await callApi(path, { method: 'POST', body, timeoutMs: resolveTimeout(flags) });
+    const data = await requestChart(path, {
+      method: 'POST',
+      body,
+      timeoutMs: resolveTimeout(flags),
+    });
     return out.ok(data, renderBazi);
   },
 });
@@ -231,6 +333,9 @@ const ziweiCommand = defineCommand({
     {
       name: 'year',
       type: 'number',
+      integer: true,
+      minimum: 1,
+      maximum: 9999,
       summary: '流年公历年份（可选）。给了就附上该年流年命宫、流年四化、小限与所值大限',
     },
     {
@@ -263,8 +368,8 @@ const ziweiCommand = defineCommand({
     }
     if (flags.year !== undefined) {
       const year = Number(flags.year);
-      if (!Number.isInteger(year) || year < 1 || year > 9999) {
-        throw usageError(`--year 需要公历年份整数，收到 "${flags.year}"`, {
+      if (!Number.isInteger(year) || year < body.birthYear || year > 9999) {
+        throw usageError(`--year 需要不早于出生年的公历年份整数，收到 "${flags.year}"`, {
           next: 'bazi calc ziwei --birth 1990-05-20T14:30 --gender female --year 2026 --json',
         });
       }
@@ -281,7 +386,11 @@ const ziweiCommand = defineCommand({
     }
 
     out.step('向引擎请求紫微排盘');
-    const data = await callApi(path, { method: 'POST', body, timeoutMs: resolveTimeout(flags) });
+    const data = await requestChart(path, {
+      method: 'POST',
+      body,
+      timeoutMs: resolveTimeout(flags),
+    });
     return out.ok(data, (d) => {
       const palaces = d.palaces || d.chart?.palaces;
       if (!Array.isArray(palaces)) return '排盘完成（结构见 --json）';
@@ -297,6 +406,10 @@ const ziweiCommand = defineCommand({
         .map((x) => `${x.cn}(${x.role === 'opposite' ? '对' : '合'})`)
         .join(' ');
       return [
+        d.lunar
+          ? `农历 ${d.lunar.year} 年 ${d.lunar.isLeap ? '闰' : ''}${d.lunar.month} 月 ${d.lunar.day} 日`
+          : null,
+        d.lunar?.notice,
         `${d.fiveElementBureau?.cn || '?'}（${d.fiveElementBureau?.nayin || '?'}·命宫 ${d.fiveElementBureau?.mingGanzhi || '?'}）`,
         `命主 ${d.mingZhu || '?'}    身主 ${d.shenZhu || '?'}`,
         `命宫 ${ming?.branch?.key || '?'}：${starsOf(ming)}`,
@@ -309,6 +422,7 @@ const ziweiCommand = defineCommand({
             `所值大限 ${d.flowYear.majorPeriod ? `${d.flowYear.majorPeriod.branch}（${d.flowYear.majorPeriod.startAge}–${d.flowYear.majorPeriod.endAge}）` : '未起运'}，` +
             `流年四化 ${(d.flowYear.flowTransformations || []).map((t) => `${t.starCn}${t.typeCn}`).join(' ')}`
           : null,
+        renderSolarTime(d.chartTime),
         '乙级星与四组十二神（长生/博士/岁前/将前）在 --json 的每宫 stars.minorB 与 gods 里',
       ]
         .filter(Boolean)
@@ -319,7 +433,7 @@ const ziweiCommand = defineCommand({
 
 /** 合盘要两个人，所以出生信息那组 flag 得各来一份，不能复用 BIRTH_FLAGS。 */
 const SYNASTRY_FLAGS = [
-  { name: 'a', type: 'string', required: true, summary: '甲方出生时刻 YYYY-MM-DDTHH:mm' },
+  { name: 'a', type: 'string', required: true, summary: '甲方出生时刻 YYYY-MM-DDTHH:mm[:ss]' },
   {
     name: 'a-gender',
     type: 'string',
@@ -333,8 +447,17 @@ const SYNASTRY_FLAGS = [
     type: 'string',
     summary: '甲方出生地，中英文皆可或坐标 "30.27,120.15"。与 calc bazi 同义，给了才会做真太阳时',
   },
+  {
+    name: 'a-tz-offset',
+    type: 'number',
+    integer: true,
+    minimum: -840,
+    maximum: 840,
+    summary: '甲方 UTC 偏移分钟数，与 --a-timezone 二选一',
+  },
+  { name: 'a-no-true-solar-time', type: 'boolean', summary: '关闭甲方真太阳时校正' },
   { name: 'a-timezone', type: 'string', summary: '甲方 IANA 时区，如 Asia/Shanghai' },
-  { name: 'b', type: 'string', required: true, summary: '乙方出生时刻 YYYY-MM-DDTHH:mm' },
+  { name: 'b', type: 'string', required: true, summary: '乙方出生时刻 YYYY-MM-DDTHH:mm[:ss]' },
   {
     name: 'b-gender',
     type: 'string',
@@ -348,8 +471,17 @@ const SYNASTRY_FLAGS = [
     type: 'string',
     summary: '乙方出生地，中英文皆可或坐标 "30.27,120.15"',
   },
+  {
+    name: 'b-tz-offset',
+    type: 'number',
+    integer: true,
+    minimum: -840,
+    maximum: 840,
+    summary: '乙方 UTC 偏移分钟数，与 --b-timezone 二选一',
+  },
+  { name: 'b-no-true-solar-time', type: 'boolean', summary: '关闭乙方真太阳时校正' },
   { name: 'b-timezone', type: 'string', summary: '乙方 IANA 时区，如 Asia/Shanghai' },
-  { name: 'timeout', type: 'number', summary: '请求超时毫秒数' },
+  TIMEOUT_FLAG,
 ];
 
 const synastryCommand = defineCommand({
@@ -372,25 +504,15 @@ const synastryCommand = defineCommand({
     },
   ],
   run: async ({ flags, out }) => {
-    // --a / --b 的缺失由 SYNASTRY_FLAGS 的 required 统一拦下，这里只管格式。
-    const personA = {
-      ...parseBirth(flags.a, { flag: '--a' }),
-      gender: parseGender(flags['a-gender'], { flag: '--a-gender' }),
+    const person = (key) => {
+      const scoped = {};
+      for (const f of BIRTH_FLAGS) scoped[f.name] = flags[key + '-' + f.name];
+      scoped.birth = flags[key];
+      const payload = buildBirthPayload(scoped, { flag: '--' + key });
+      if (flags[key + '-name']) payload.name = flags[key + '-name'];
+      return payload;
     };
-    const personB = {
-      ...parseBirth(flags.b, { flag: '--b' }),
-      gender: parseGender(flags['b-gender'], { flag: '--b-gender' }),
-    };
-    if (flags['a-name'] !== undefined) personA.name = flags['a-name'];
-    if (flags['b-name'] !== undefined) personB.name = flags['b-name'];
-    // 出生地与时区必须能传进来：不传的话合盘用的是钟表时间那张盘，
-    // 而 calc bazi 给了地点用的是真太阳时那张盘 —— 同一个人两张盘，日支可能就不同了
-    if (flags['a-location'] !== undefined) personA.birthLocation = flags['a-location'];
-    if (flags['a-timezone'] !== undefined) personA.timezone = flags['a-timezone'];
-    if (flags['b-location'] !== undefined) personB.birthLocation = flags['b-location'];
-    if (flags['b-timezone'] !== undefined) personB.timezone = flags['b-timezone'];
-
-    const body = { personA, personB };
+    const body = { personA: person('a'), personB: person('b') };
     const path = '/api/synastry/analyze';
 
     if (flags['dry-run']) {
@@ -402,7 +524,11 @@ const synastryCommand = defineCommand({
     }
 
     out.step('向引擎请求合盘分析');
-    const data = await callApi(path, { method: 'POST', body, timeoutMs: resolveTimeout(flags) });
+    const data = await requestChart(path, {
+      method: 'POST',
+      body,
+      timeoutMs: resolveTimeout(flags),
+    });
     return out.ok(data, (d) => {
       const score = d.compatibility?.score;
       const c = d.compatibility;
@@ -411,14 +537,21 @@ const synastryCommand = defineCommand({
       const b = `乙方 ${c?.dayMasters?.stemB || d.personB?.dayMaster || '?'}${el(d.personB?.element)}`;
       return [
         `${a}  ×  ${b}`,
+        d.personA?.chartTime?.used ? '甲方 ' + renderSolarTime(d.personA.chartTime) : null,
+        d.personB?.chartTime?.used ? '乙方 ' + renderSolarTime(d.personB.chartTime) : null,
         score === undefined ? null : `相性评分: ${score}`,
         c?.dayMasters
           ? `日主关系：${rel(c.dayMasters.relation)}（互看十神 ${c.dayMasters.tenGodAtoB?.cn || '?'} / ${c.dayMasters.tenGodBtoA?.cn || '?'}）`
           : null,
         c?.spousePalace
-          ? `夫妻宫 ${c.spousePalace.branchA}${c.spousePalace.branchB}：${c.spousePalace.relations.map((r) => r.cn).join('、') || '无合无冲'}`
+          ? `夫妻宫 ${c.spousePalace.branchA}${c.spousePalace.branchB}：${c.spousePalace.relations.map(relationLabel).join('、') || '无合无冲'}`
           : null,
-        c?.crossPillars?.length ? `交叉：${c.crossPillars.map((r) => r.cn).join(' ')}` : null,
+        ...PILLAR_ORDER.map(([key, label]) => {
+          const pairs = c?.crossPillars?.filter((r) => r.a === key);
+          return pairs?.length
+            ? `甲方${label}  ${pairs.map((r) => '对乙方' + pillarLabels[r.b] + ' ' + relationLabel(r)).join('，')}`
+            : null;
+        }),
       ]
         .filter(Boolean)
         .join('\n');
@@ -511,14 +644,15 @@ const zodiacCommand = defineCommand({
       choices: ZODIAC_PERIODS,
       summary: `取运势而非星座信息（${ZODIAC_PERIODS.join(' / ')}）`,
     },
-    { name: 'timeout', type: 'number', summary: '请求超时毫秒数' },
+    TIMEOUT_FLAG,
   ],
   examples: [
     { note: '查星座信息', command: 'bazi calc zodiac leo --json' },
     { note: '查本周运势', command: 'bazi calc zodiac leo --horoscope weekly --json' },
   ],
   run: async ({ flags, positionals, out }) => {
-    const sign = positionals[0]; // 缺失由 args 的 required 统一拦下
+    const sign = positionals[0].trim().toLowerCase();
+    if (!ZODIAC_SIGNS.includes(sign)) throw usageError('未知星座，可用 ' + ZODIAC_SIGNS.join('、'));
     const period = flags.horoscope;
     if (period !== undefined && !ZODIAC_PERIODS.includes(period)) {
       throw usageError(`--horoscope 只接受 ${ZODIAC_PERIODS.join(' / ')}，收到 "${period}"`, {
@@ -541,6 +675,23 @@ const zodiacCommand = defineCommand({
     return out.ok(data, (d) => {
       const info = d.sign || d.horoscope || d;
       const head = signCn(info.key || info.value || sign);
+      if (d.horoscope) {
+        return [
+          head,
+          d.range,
+          ...Object.entries({
+            overview: '概览',
+            love: '感情',
+            career: '事业',
+            wellness: '生活',
+            mantra: '寄语',
+          })
+            .filter(([key]) => d.horoscope[key])
+            .map(([key, title]) => title + '  ' + d.horoscope[key]),
+        ]
+          .filter(Boolean)
+          .join('\n');
+      }
       const meta = [
         info.dateRange,
         info.element ? `${el(info.element)}象` : null,
@@ -570,59 +721,45 @@ const zodiacCommand = defineCommand({
  * 「有没有显式给」如实返回，由各命令在输出里标出来。calc 的确定性契约只在
  * 显式给全输入时成立，含糊过去会让人拿一个当日盘去做回归比对。
  */
-const parseCastDate = (flags, { flag = '--date' } = {}) => {
-  const raw = flags.date;
-  const result = { explicit: false };
-
-  if (raw !== undefined) {
-    const match = String(raw).match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-    if (!match) {
-      throw usageError(`${flag} 需要 YYYY-MM-DD 格式，收到 "${raw}"`, {
-        next: 'bazi calc liuren --date 2024-05-20 --hour 14 --json',
-      });
-    }
-    result.year = Number(match[1]);
-    result.month = Number(match[2]);
-    result.day = Number(match[3]);
-    result.explicit = true;
+const parseCastDate = (flags) => {
+  const result = flags.date === undefined ? {} : parseDate(flags.date);
+  for (const name of ['hour', 'minute', 'second']) {
+    if (flags[name] !== undefined) result[name] = flags[name];
   }
-
-  if (flags.hour !== undefined) {
-    const hour = Number(flags.hour);
-    if (!Number.isInteger(hour) || hour < 0 || hour > 23) {
-      throw usageError(`--hour 需要 0..23 的整数，收到 "${flags.hour}"`, {
-        next: 'bazi calc liuren --date 2024-05-20 --hour 14 --json',
-      });
-    }
-    result.hour = hour;
-  }
-
-  if (flags.minute !== undefined) {
-    const minute = Number(flags.minute);
-    if (!Number.isInteger(minute) || minute < 0 || minute > 59) {
-      throw usageError(`--minute 需要 0..59 的整数，收到 "${flags.minute}"`, {
-        next: 'bazi calc liuren --date 2024-02-19 --hour 12 --minute 13 --json',
-      });
-    }
-    result.minute = minute;
-  }
-
+  if (result.minute !== undefined && result.hour === undefined)
+    throw usageError('--minute 需要同时指定 --hour');
+  if (result.second !== undefined && result.minute === undefined)
+    throw usageError('--second 需要同时指定 --minute 和 --hour');
   return result;
 };
 
 const CAST_DATE_FLAGS = [
+  { name: 'date', type: 'string', summary: '东八区日期 YYYY-MM-DD（省略用当天）' },
   {
-    name: 'date',
-    type: 'string',
-    summary: '起课日期 YYYY-MM-DD（不给则取引擎当日，结果不可复现）',
+    name: 'hour',
+    type: 'number',
+    integer: true,
+    minimum: 0,
+    maximum: 23,
+    summary: '小时 0..23，六爻默认正午，奇门和六壬默认当前时刻',
   },
-  { name: 'hour', type: 'number', summary: '起课时辰 0..23（不给则取引擎当下）' },
   {
     name: 'minute',
     type: 'number',
-    summary: '起课分钟 0..59（只在交节/交气当天那一小时内影响定局与换将；六爻不用）',
+    integer: true,
+    minimum: 0,
+    maximum: 59,
+    summary: '分钟 0..59，须同时指定 --hour。指定小时后默认 0 分',
   },
-  { name: 'timeout', type: 'number', summary: '请求超时毫秒数' },
+  {
+    name: 'second',
+    type: 'number',
+    integer: true,
+    minimum: 0,
+    maximum: 59,
+    summary: '秒 0..59，须同时指定 --hour 和 --minute。交节当秒起用新节气',
+  },
+  TIMEOUT_FLAG,
 ];
 
 /**
@@ -633,7 +770,7 @@ const CAST_DATE_FLAGS = [
  */
 const castDateReproducibility = (requires) => ({
   key: 'conditional',
-  note: `给全 ${requires.map((r) => `--${r}`).join(' ')} 才可复现；不给则取引擎当日当时，那次调用的结果隔天就变。`,
+  note: `给全 ${requires.map((r) => `--${r}`).join(' ')} 即可复现。缺省日期取东八区当天。${requires.includes('hour') ? '缺省小时取当前时分秒。' : ''}`,
   requires,
 });
 
@@ -648,7 +785,7 @@ const previewOrCall = async ({ flags, out, path, body, method = 'POST', step, re
     );
   }
   out.step(step);
-  const data = await callApi(path, { method, body, timeoutMs: resolveTimeout(flags) });
+  const data = await requestChart(path, { method, body, timeoutMs: resolveTimeout(flags) });
   return out.ok(data, render);
 };
 
@@ -661,7 +798,7 @@ const liuyaoCommand = defineCommand({
   summary: '六爻纳甲装卦：世应、六亲、六神、伏神、变卦',
   description:
     '装卦不是起卦：六爻由 --lines 给定，引擎只负责装。\n' +
-    '起卦日决定六神与旬空，不给 --date 则取引擎当日。',
+    '起卦日期决定六神与旬空。省略 --hour 按正午，23 点起换日，月建按实际交节时刻换。',
   // --hour 参与两件事：23 点按子初换日取日干支、月建按交节时刻定。不给则引擎按正午取，
   // 给全 --date 即确定；给了 --hour 更准（交节日与夜子时才会不同）。
   reproducibility: castDateReproducibility(['date']),
@@ -695,20 +832,19 @@ const liuyaoCommand = defineCommand({
     if (flags.changing !== undefined) {
       changingLines = String(flags.changing)
         .split(',')
-        .map((s) => Number(s.trim()))
-        .filter((n) => !Number.isNaN(n));
-      if (changingLines.some((n) => !Number.isInteger(n) || n < 1 || n > 6)) {
-        throw usageError(`--changing 只接受 1..6 的爻位，收到 "${flags.changing}"`, {
+        .map((s) => (/^[1-6]$/.test(s.trim()) ? Number(s) : NaN));
+      if (
+        changingLines.some(Number.isNaN) ||
+        new Set(changingLines).size !== changingLines.length
+      ) {
+        throw usageError(`--changing 只接受不重复的 1..6 爻位，收到 "${flags.changing}"`, {
           next: 'bazi calc liuyao --lines 111111 --changing 1,3 --json',
         });
       }
     }
 
     const date = parseCastDate(flags);
-    const body = { lines, changingLines };
-    if (date.explicit) Object.assign(body, { year: date.year, month: date.month, day: date.day });
-    // 此前 --hour 校验通过后被静默丢弃：交节日傍晚起的卦月建仍算上月、23 点起的卦日辰仍算当日
-    if (date.hour !== undefined) body.hour = date.hour;
+    const body = { lines, changingLines, ...date };
 
     return previewOrCall({
       flags,
@@ -743,6 +879,9 @@ const liuyaoCommand = defineCommand({
           .filter(Boolean)
           .join(' ');
         return [
+          d.castDate
+            ? `月建 ${d.castDate.monthBranch}  日辰 ${d.castDate.dayGanzhi}  东八区 ${formatWall(d.castDate.date)}${d.castDate.hourDefaulted ? '（默认正午）' : ''}`
+            : null,
           `${d.name?.cn || '?'}（${d.palace?.palaceCn || '?'}宫 ${d.palace?.typeCn || ''}${typeText ? ` ${typeText}` : ''}）`,
           `世爻 ${shi?.position || '?'}  应爻 ${ying?.position || '?'}  旬空 ${(d.xunkong?.branches || []).join('')}`,
           ...rows,
@@ -764,7 +903,7 @@ const liuyaoCommand = defineCommand({
           ...(d.yaos || [])
             .filter((y) => y.isChanging && y.yaoText)
             .map((y) => `${y.yaoText.title}: ${y.yaoText.text}`),
-          castDateNote(date.explicit, d.castDate?.dayGanzhi),
+          castDateNote(date.year !== undefined, d.castDate?.dayGanzhi),
         ]
           .filter(Boolean)
           .join('\n');
@@ -788,16 +927,12 @@ const liurenCommand = defineCommand({
   ],
   run: async ({ flags, out }) => {
     const date = parseCastDate(flags);
-    const body = {};
-    if (date.explicit) Object.assign(body, { year: date.year, month: date.month, day: date.day });
-    if (date.hour !== undefined) body.hour = date.hour;
-    if (date.minute !== undefined) body.minute = date.minute;
 
     return previewOrCall({
       flags,
       out,
       path: '/api/liuren/chart',
-      body,
+      body: date,
       step: '向引擎请求六壬起课',
       render: (d) => {
         const tri = d.threeTransmissions;
@@ -819,7 +954,10 @@ const liurenCommand = defineCommand({
             : null,
           `贵人: ${d.twelveGenerals?.nobleBranch}（${d.twelveGenerals?.isDaytime ? '昼' : '夜'}贵，${d.twelveGenerals?.forward ? '顺' : '逆'}行）`,
           d.isFuyin ? '伏吟课（天地盘重合）' : d.isFanyin ? '返吟课（天地盘全冲）' : null,
-          castDateNote(date.explicit, d.dayGanzhi),
+          d.date
+            ? `东八区 ${formatWall(d.date)}${date.hour === undefined ? '（未给 --hour，使用当前时刻）' : ''}`
+            : null,
+          castDateNote(date.year !== undefined, d.dayGanzhi),
         ]
           .filter(Boolean)
           .join('\n');
@@ -842,16 +980,12 @@ const qimenCommand = defineCommand({
   ],
   run: async ({ flags, out }) => {
     const date = parseCastDate(flags);
-    const body = {};
-    if (date.explicit) Object.assign(body, { year: date.year, month: date.month, day: date.day });
-    if (date.hour !== undefined) body.hour = date.hour;
-    if (date.minute !== undefined) body.minute = date.minute;
 
     return previewOrCall({
       flags,
       out,
       path: '/api/qimen/chart',
-      body,
+      body: date,
       step: '向引擎请求奇门排局',
       render: (d) => {
         const rows = (d.palaces || []).map((p) => {
@@ -884,7 +1018,10 @@ const qimenCommand = defineCommand({
           `${d.ju?.dunCn}${d.ju?.ju}局  ${d.ju?.jieqi}·${d.ju?.yuanCn}  ${d.dayGanzhi}日 ${d.hourGanzhi}时`,
           `旬首 ${d.xunshou} 遁 ${d.dunYi}`,
           ...rows,
-          castDateNote(date.explicit, d.dayGanzhi),
+          d.date
+            ? `东八区 ${formatWall(d.date)}${date.hour === undefined ? '（未给 --hour，使用当前时刻）' : ''}`
+            : null,
+          castDateNote(date.year !== undefined, d.dayGanzhi),
         ]
           .filter(Boolean)
           .join('\n');
@@ -907,7 +1044,7 @@ const bazhaiCommand = defineCommand({
       type: 'string',
       required: true,
       summary:
-        '出生时刻 YYYY-MM-DDTHH:mm、日期 YYYY-MM-DD 或仅年份 YYYY（立春当天给到时刻命卦才确定）',
+        '出生时刻 YYYY-MM-DDTHH:mm[:ss]、日期 YYYY-MM-DD 或仅年份 YYYY（立春当天给到时刻命卦才确定）',
     },
     {
       name: 'gender',
@@ -922,7 +1059,7 @@ const bazhaiCommand = defineCommand({
       summary:
         '坐山。卦名（坎）/ 二十四山（子、壬、乾）/ 方位（正北）/「子山午向」皆可。认不出会明说，不猜',
     },
-    { name: 'timeout', type: 'number', summary: '请求超时毫秒数' },
+    TIMEOUT_FLAG,
   ],
   examples: [
     { note: '只给年份', command: 'bazi calc bazhai --birth 1990 --gender male --json' },
@@ -942,10 +1079,12 @@ const bazhaiCommand = defineCommand({
   run: async ({ flags, out }) => {
     const raw = String(flags.birth).trim();
     // 立春当天要靠时刻定年：此前只收 YYYY-MM-DD，路由与 OpenAPI 都收的 birthHour/birthMinute 经 CLI 传不进去
-    const full = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2})(?::(\d{2}))?)?$/);
+    const full = raw.match(
+      /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2})(?::(\d{2})(?::(\d{2}))?)?)?$/
+    );
     const yearOnly = raw.match(/^(\d{4})$/);
     if (!full && !yearOnly) {
-      throw usageError(`--birth 需要 YYYY、YYYY-MM-DD 或 YYYY-MM-DDTHH:mm，收到 "${raw}"`, {
+      throw usageError(`--birth 需要 YYYY、YYYY-MM-DD 或 YYYY-MM-DDTHH:mm[:ss]，收到 "${raw}"`, {
         next: 'bazi calc bazhai --birth 1990 --gender male --json',
       });
     }
@@ -954,19 +1093,14 @@ const bazhaiCommand = defineCommand({
       birthYear: Number(full ? full[1] : yearOnly[1]),
       gender: parseGender(flags.gender),
     };
+    if (!body.birthYear) throw usageError('--birth 年份应在 0001 至 9999 之间');
     if (full) {
-      body.birthMonth = Number(full[2]);
-      body.birthDay = Number(full[3]);
-      if (full[4] !== undefined) {
-        const hour = Number(full[4]);
-        if (hour < 0 || hour > 23) {
-          throw usageError(`--birth 的小时需要 0..23，收到 "${raw}"`, {
-            next: 'bazi calc bazhai --birth 2024-02-04T17:00 --gender male --json',
-          });
-        }
-        body.birthHour = hour;
-        if (full[5] !== undefined) body.birthMinute = Number(full[5]);
-      }
+      const date = full.slice(1, 4).join('-');
+      const { month, day } = parseDate(date, '--birth');
+      body.birthMonth = month;
+      body.birthDay = day;
+      if (full[4] !== undefined)
+        Object.assign(body, parseBirth(full[5] === undefined ? raw + ':00' : raw));
     }
     if (flags.sitting !== undefined) body.sitting = flags.sitting;
 
@@ -997,6 +1131,14 @@ const bazhaiCommand = defineCommand({
             : [];
         return [
           `本命卦: ${d.lifeTrigram?.cn}${d.lifeTrigram?.number}（${d.lifeTrigram?.groupCn}，按 ${d.lifeTrigram?.solarYearUsed} 年取）`,
+          ...(d.lifeTrigram?.precision === 'year'
+            ? ['仅按公历年计算，年初出生请补充日期核对立春。']
+            : []),
+          ...(d.lifeTrigram?.lichunAt
+            ? [
+                `立春 ${d.lifeTrigram.lichunAt}（东八区）${d.lifeTrigram.precision === 'day' ? '，未给时间按当日零点判定' : ''}`,
+              ]
+            : []),
           `吉方: ${(d.auspiciousDirections || []).join(' ')}`,
           `凶方: ${(d.inauspiciousDirections || []).join(' ')}`,
           ...rows,
@@ -1017,12 +1159,13 @@ const almanacCommand = defineCommand({
   reproducibility: castDateReproducibility(['date']),
   flags: [
     { name: 'date', type: 'string', summary: '日期 YYYY-MM-DD（不给则取引擎当日）' },
-    { name: 'timeout', type: 'number', summary: '请求超时毫秒数' },
+    TIMEOUT_FLAG,
   ],
   examples: [{ note: '查某日历注', command: 'bazi calc almanac --date 2024-05-20 --json' }],
   run: async ({ flags, out }) => {
     const date = parseCastDate(flags);
-    const query = date.explicit ? `?year=${date.year}&month=${date.month}&day=${date.day}` : '';
+    const query =
+      date.year !== undefined ? `?year=${date.year}&month=${date.month}&day=${date.day}` : '';
 
     return previewOrCall({
       flags,
@@ -1038,6 +1181,7 @@ const almanacCommand = defineCommand({
           .map((h) => `${h.ganzhi}(${h.range?.from})`);
         return [
           // monthCn 只给「四」不带「月」字，直接拼会得到「四十三」这种读不出来的东西
+          d.lunarDate?.notice,
           `${d.date?.year}-${d.date?.month}-${d.date?.day}  ${d.ganzhi?.year}年 ${d.ganzhi?.month}月 ${d.ganzhi?.day}日  农历${d.lunarDate?.monthCn}月${d.lunarDate?.dayCn}`,
           `宜: ${(d.yi || []).join(' ') || '无'}`,
           `忌: ${(d.ji || []).join(' ') || '无'}`,
@@ -1051,7 +1195,7 @@ const almanacCommand = defineCommand({
           dir
             ? `年方位（${dir.yearGanzhi}）: 太岁${dir.taiSui?.direction} 岁破${dir.suiPo?.direction} 三煞${dir.sanSha?.direction || '?'} 五黄${dir.wuHuang?.direction || '?'} 二黑${dir.erHei?.direction || '?'}`
             : null,
-          castDateNote(date.explicit, d.ganzhi?.day),
+          castDateNote(date.year !== undefined, d.ganzhi?.day),
         ]
           .filter(Boolean)
           .join('\n');
@@ -1079,7 +1223,7 @@ const nameCommand = defineCommand({
       required: true,
       summary: '名的逐字笔画，逗号分隔，如 8 或 8,9',
     },
-    { name: 'timeout', type: 'number', summary: '请求超时毫秒数' },
+    TIMEOUT_FLAG,
   ],
   examples: [
     { note: '单姓单名', command: 'bazi calc name --surname 7 --given 8 --json' },
@@ -1089,7 +1233,7 @@ const nameCommand = defineCommand({
     const parseStrokes = (value, flag) => {
       const parts = String(value)
         .split(',')
-        .map((s) => Number(s.trim()));
+        .map((s) => (/^\d+$/.test(s.trim()) ? Number(s) : NaN));
       if (!parts.length || parts.some((n) => !Number.isInteger(n) || n < 1 || n > 99)) {
         throw usageError(`${flag} 需要 1..99 的整数笔画，逗号分隔，收到 "${value}"`, {
           next: 'bazi calc name --surname 7 --given 8 --json',
@@ -1127,45 +1271,31 @@ const nameCommand = defineCommand({
 
 const dailyCommand = defineCommand({
   name: 'daily',
-  summary: '流日：当日日柱，给了出生信息则结合本命盘',
+  summary: '流日：指定日期的日柱与本命日支关系',
   description:
-    '不给出生信息时只返回当日日柱；要结合本命盘就把 --birth 与 --gender 一起给全，\n' +
-    '缺一个引擎会退 4。fortune.branchRelations 给的是流日地支与本命日支的客观关系，\n' +
-    'score 只是按这些关系折算的粗略指标。',
-  /**
-   * 和其它起课类不同：daily **没有**日期参数，日柱恒取引擎当日 —— 无论怎么调用
-   * 都不可复现。这条曾被归进"给全 --date 就确定"那一类，但它连 --date 都没有。
-   */
-  reproducibility: {
-    key: 'not-reproducible',
-    note: '日柱恒取引擎当日，没有指定日期的参数，隔天调用结果必然不同；要可复现的当日信息用 calc almanac --date。',
-  },
+    '省略 --date 时取东八区当天。个人化流日须同时提供 --birth 和 --gender，可按八字的时区及真太阳时规则排本命。分数仅为传统规则的粗略指标。',
+  reproducibility: castDateReproducibility(['date']),
   flags: [
-    { name: 'birth', type: 'string', summary: '出生时刻 YYYY-MM-DDTHH:mm（可选）' },
-    {
-      name: 'gender',
-      type: 'string',
-      choices: GENDERS,
-      summary: `性别（${GENDERS.join(' / ')}），与 --birth 同进同退`,
-    },
-    { name: 'timeout', type: 'number', summary: '请求超时毫秒数' },
+    { name: 'date', type: 'string', summary: '所查日期 YYYY-MM-DD，与出生日期独立' },
+    ...BIRTH_FLAGS.map((f) => ({ ...f, required: false })),
   ],
   examples: [
-    { note: '只看当日日柱', command: 'bazi calc daily --json' },
     {
-      note: '结合本命盘',
-      command: 'bazi calc daily --birth 1990-05-20T14:30 --gender male --json',
+      note: '指定流日与本命',
+      command: 'bazi calc daily --date 2024-02-04 --birth 1990-05-20T14:30 --gender male --json',
     },
+    { note: '只看当日', command: 'bazi calc daily --json' },
   ],
   run: async ({ flags, out }) => {
     const params = new URLSearchParams();
-    if (flags.birth !== undefined) {
-      const birth = parseBirth(flags.birth, { flag: '--birth' });
-      params.set('birthYear', birth.birthYear);
-      params.set('birthMonth', birth.birthMonth);
-      params.set('birthDay', birth.birthDay);
-      params.set('birthHour', birth.birthHour);
-      params.set('gender', parseGender(flags.gender));
+    if (flags.date !== undefined) {
+      const { year, month, day } = parseDate(flags.date);
+      params.set('date', formatDate({ year, month, day }));
+    }
+    if (BIRTH_FLAGS.some((f) => f.name !== 'timeout' && flags[f.name] !== undefined)) {
+      if (flags.birth === undefined || flags.gender === undefined)
+        throw usageError('个人化流日需要同时提供 --birth 和 --gender');
+      for (const [key, value] of Object.entries(buildBirthPayload(flags))) params.set(key, value);
     }
     const query = params.toString();
     const path = `/api/calendar/daily${query ? `?${query}` : ''}`;
@@ -1180,16 +1310,22 @@ const dailyCommand = defineCommand({
         const p = d.dailyPillar || {};
         const f = d.fortune;
         const lines = [`${d.date}  日柱 ${(p.charStem || '') + (p.charBranch || '')}`];
+        if (d.natalDay)
+          lines.push(
+            `本命日柱 ${d.natalDay.charStem}${d.natalDay.charBranch}`,
+            renderSolarTime(d.chartTime)
+          );
+        if (!flags.date) lines.push('未指定 --date，使用东八区当天。');
         // 不给出生信息时引擎只回一句 message，没有 score —— 别照着有分数的形状渲染
         if (typeof f?.score === 'number') {
           lines.push(`流日分数 ${f.score}（流日天干对日主：${rel(f.dayMasterRelation)}）`);
           lines.push(
             f.branchRelations?.length
-              ? `与本命日支：${f.branchRelations.map((r) => r.cn).join('、')}`
+              ? `与本命日支：${f.branchRelations.map(relationLabel).join('、')}`
               : '与本命日支：无合无冲'
           );
         } else if (f?.message) {
-          lines.push('未给出生信息，只返回当日日柱（要个人化流日就把 --birth 与 --gender 给全）');
+          lines.push('未给出生信息，只返回所查日柱（要个人化流日就把 --birth 与 --gender 给全）');
         }
         return lines.join('\n');
       },
@@ -1201,10 +1337,10 @@ const risingCommand = defineCommand({
   name: 'rising',
   summary: '上升星座：按出生时刻与经纬度计算',
   description:
-    '需要经纬度与时区偏移 —— 上升星座对地点和时刻都敏感，差几分钟就可能换一个星座。\n' +
+    '需给经纬度，并指定 --timezone 或 --tz-offset 其中一个。上升星座对地点和时刻都敏感，差几分钟就可能换一个星座。\n' +
     '--location 只接受 "纬度,经度" 坐标串，这里不走八字那张城市表。',
   flags: [
-    { name: 'birth', type: 'string', required: true, summary: '出生时刻 YYYY-MM-DDTHH:mm' },
+    { name: 'birth', type: 'string', required: true, summary: '出生时刻 YYYY-MM-DDTHH:mm[:ss]' },
     {
       name: 'location',
       type: 'string',
@@ -1212,18 +1348,25 @@ const risingCommand = defineCommand({
       summary: '"纬度,经度"，如 "39.90,116.40"',
     },
     {
+      name: 'timezone',
+      type: 'string',
+      summary: '出生地 IANA 时区，如 Asia/Shanghai，按出生时刻解析历史偏移',
+    },
+    {
       name: 'tz-offset',
       type: 'number',
-      required: true,
-      summary: '时区偏移分钟数，东八区为 480',
+      integer: true,
+      minimum: -840,
+      maximum: 840,
+      summary: '已知 UTC 偏移分钟数，与 --timezone 二选一',
     },
-    { name: 'timeout', type: 'number', summary: '请求超时毫秒数' },
+    TIMEOUT_FLAG,
   ],
   examples: [
     {
       note: '北京出生',
       command:
-        'bazi calc rising --birth 1990-05-20T14:30 --location "39.90,116.40" --tz-offset 480 --json',
+        'bazi calc rising --birth 1990-05-20T14:30 --location 39.90,116.40 --timezone Asia/Shanghai --json',
     },
   ],
   run: async ({ flags, out }) => {
@@ -1232,22 +1375,25 @@ const risingCommand = defineCommand({
     );
     if (!coords) {
       throw usageError('--location 需要 "纬度,经度" 坐标串', {
-        next: 'bazi calc rising --birth 1990-05-20T14:30 --location "39.90,116.40" --tz-offset 480 --json',
+        next: 'bazi calc rising --birth 1990-05-20T14:30 --location 39.90,116.40 --timezone Asia/Shanghai --json',
       });
     }
-    const offset = Number(flags['tz-offset']);
-    if (!Number.isInteger(offset)) {
-      throw usageError('--tz-offset 需要整数分钟数（东八区为 480）', {
-        next: 'bazi calc rising --birth 1990-05-20T14:30 --location "39.90,116.40" --tz-offset 480 --json',
-      });
-    }
+    if ((flags.timezone === undefined) === (flags['tz-offset'] === undefined))
+      throw usageError('上升星座必须指定 --timezone 或 --tz-offset 其中一个');
+    if (Math.abs(Number(coords[1])) >= 90 || Math.abs(Number(coords[2])) > 180)
+      throw usageError('--location 要求纬度在 ±90° 之内（不含极点），经度在 ±180° 之间');
 
     const birth = parseBirth(flags.birth, { flag: '--birth' });
     const pad = (n) => String(n).padStart(2, '0');
     const body = {
-      birthDate: `${birth.birthYear}-${pad(birth.birthMonth)}-${pad(birth.birthDay)}`,
-      birthTime: `${pad(birth.birthHour)}:${pad(birth.birthMinute || 0)}`,
-      timezoneOffsetMinutes: offset,
+      birthDate: `${String(birth.birthYear).padStart(4, '0')}-${pad(birth.birthMonth)}-${pad(birth.birthDay)}`,
+      birthTime: [birth.birthHour, birth.birthMinute, birth.birthSecond]
+        .filter((v) => v !== undefined)
+        .map(pad)
+        .join(':'),
+      ...(flags.timezone !== undefined
+        ? { timezone: flags.timezone }
+        : { timezoneOffsetMinutes: flags['tz-offset'] }),
       latitude: Number(coords[1]),
       longitude: Number(coords[2]),
     };
@@ -1260,15 +1406,93 @@ const risingCommand = defineCommand({
       step: '向引擎请求上升星座',
       render: (d) =>
         [
-          `上升星座: ${signCn(d.rising?.value || d.rising?.name)}${d.rising?.dateRange ? `  ${d.rising.dateRange}` : ''}`,
+          `上升星座: ${signCn(d.rising?.value || d.rising?.name)}`,
+          d.timezoneOffsetMinutes !== undefined
+            ? `出生时 UTC 偏移 ${d.timezoneOffsetMinutes} 分钟`
+            : null,
+          d.signBoundary?.nearBoundary
+            ? '提示 距星座边界不足 0.01°，请核实出生时间、时区与经纬度。'
+            : null,
           d.ascendant?.longitude !== undefined
-            ? `上升黄经 ${d.ascendant.longitude}°  地方恒星时 ${d.ascendant.localSiderealTime}`
+            ? `上升黄经 ${d.signBoundary?.longitude ?? d.ascendant.longitude}°  地方恒星时 ${d.ascendant.localSiderealTime} 小时`
             : null,
         ]
           .filter(Boolean)
           .join('\n'),
     });
   },
+});
+
+const jieqiCommand = defineCommand({
+  name: 'jieqi',
+  summary: '查询全年二十四节气或指定时刻前后的节与中气',
+  description:
+    '采用 UTC+08:00。年、月柱看节，六壬换将看中气，奇门看全部节气。只给日期按零点，交节当秒起算新节气。历表秒值为模型计算结果。',
+  flags: [
+    {
+      name: 'at',
+      type: 'string',
+      required: true,
+      summary: '年份 YYYY，日期 YYYY-MM-DD 或东八区时刻 YYYY-MM-DDTHH:mm[:ss]',
+    },
+    TIMEOUT_FLAG,
+  ],
+  examples: [
+    { note: '核对交节', command: 'bazi calc jieqi --at 2024-02-04T16:27:07 --json' },
+    { note: '全年节气表', command: 'bazi calc jieqi --at 2024 --json' },
+  ],
+  run: async ({ flags, out }) => {
+    const at = flags.at.trim();
+    if (!/^\d{4}(?:-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?)?)?$/.test(at) || at.startsWith('0000'))
+      throw usageError('--at 需要 YYYY 或 YYYY-MM-DD[THH:mm[:ss]]');
+    if (at.length === 10) parseDate(at, '--at');
+    if (at.length > 10) parseBirth(at, { flag: '--at' });
+    return previewOrCall({
+      flags,
+      out,
+      method: 'GET',
+      path: '/api/calendar/jieqi?at=' + encodeURIComponent(at),
+      step: '向引擎查询节气',
+      render: (d) => {
+        const row = (t) =>
+          `${t.iso}  ${t.name}  ${t.isMidQi ? '中气' : '节'}  黄经 ${t.longitude}°`;
+        if (d.terms) return [`${d.year} 年节气表（UTC+08:00）`, ...d.terms.map(row)].join('\n');
+        return [
+          formatWall(d.at) + '（UTC+08:00）',
+          ...(d.notice ? [d.notice] : []),
+          '当前 ' + row(d.current),
+          '下一 ' + row(d.next),
+          `月令  ${d.currentJie.name} ${d.currentJie.iso} 至 ${d.nextJie.name} ${d.nextJie.iso} 前`,
+          `中气  ${d.currentMidQi.name} ${d.currentMidQi.iso} 至 ${d.nextMidQi.name} ${d.nextMidQi.iso} 前`,
+        ].join('\n');
+      },
+    });
+  },
+});
+
+const locationsCommand = defineCommand({
+  name: 'locations',
+  summary: '查真太阳时支持的城市及其纬度、经度',
+  flags: [
+    { name: 'search', type: 'string', summary: '中英文城市名片段，省略列出全部' },
+    TIMEOUT_FLAG,
+  ],
+  examples: [{ note: '核对城市坐标', command: 'bazi calc locations --search 北京 --json' }],
+  run: async ({ flags, out }) =>
+    previewOrCall({
+      flags,
+      out,
+      method: 'GET',
+      path: '/api/locations' + (flags.search ? '?search=' + encodeURIComponent(flags.search) : ''),
+      step: '向引擎查询城市表',
+      render: (rows) =>
+        rows.length
+          ? [
+              '城市  纬度,经度（海外或直接用坐标请指定时区）',
+              ...rows.map((r) => `${r.cn || ''} ${r.name}  ${r.latitude},${r.longitude}`),
+            ].join('\n')
+          : '未找到城市。可直接用 --location "纬度,经度" 并指定 --timezone。',
+    }),
 });
 
 export const calcCommand = defineCommand({
@@ -1280,7 +1504,7 @@ export const calcCommand = defineCommand({
     '连不上会退 3 并给出拉起引擎的命令；引擎拒绝请求退 4；被限流退 5。\n\n' +
     '起课类命令（liuren / qimen / liuyao / almanac）不给 --date 时取引擎当日，\n' +
     '**此时结果不可复现**，输出末尾会标注。要可复现就显式给 --date 和 --hour。\n' +
-    'daily 没有日期参数可给，恒取引擎当日，任何情况下都不可复现。',
+    '流日 daily 可指定 --date，节气 jieqi 用 --at 指定年份或东八区时刻。',
   kind: 'capability',
   /**
    * 整棵子树同为纯计算：引擎无状态，CLI 只是它的客户端，本机什么都不写。
@@ -1304,6 +1528,8 @@ export const calcCommand = defineCommand({
     zodiacCommand,
     risingCommand,
     dailyCommand,
+    jieqiCommand,
+    locationsCommand,
   ],
   examples: [
     {

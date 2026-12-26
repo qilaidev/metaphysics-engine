@@ -8,6 +8,7 @@
  * 口径真源：rulings.js 的 BAZHAI / ALMANAC / NAME（分模块，不混装）。
  */
 
+import { lunarBoundaryNotice } from '../utils/civilDate.js';
 import { Solar } from 'lunar-javascript';
 
 import {
@@ -60,21 +61,25 @@ const digitalRoot = (value) => {
  * 这个数字根写法跨世纪同样成立：数字根恒等于年份模九，与常见的
  * 「男 (100−YY) mod 9 / 女 (YY−4) mod 9」那组分世纪公式结果一致。
  *
- * 年以**立春**为界，不是元旦，且交节精确到分：2024 立春在 2/4 16:27，
- * 当天 16:27 前出生的命卦属 2023 年，差一位卦，东四西四也可能翻。
+ * 年以**立春**为界，不是元旦，交节可按秒比较。2024 立春在 2/4 16:27:07，
+ * 当天 16:27:07 前出生的命卦属 2023 年，差一位卦，东四西四也可能翻。
  * 因此给了月日却不给时刻时，交节当天只能按零点算，结果标 `precision: 'day'`
  * —— 那一天的结论调用方必须自己去核实，不要当成确定值。
  */
 export const resolveLifeTrigram = (
   birthYear,
   gender,
-  { birthMonth, birthDay, birthHour, birthMinute } = {}
+  { birthMonth, birthDay, birthHour, birthMinute, birthSecond } = {}
 ) => {
   const rawYear = Number(birthYear);
   if (!Number.isFinite(rawYear)) return null;
 
-  const hasMonthDay = Number.isFinite(Number(birthMonth)) && Number.isFinite(Number(birthDay));
-  const hasHour = Number.isFinite(Number(birthHour));
+  const hasMonthDay =
+    birthMonth != null &&
+    birthDay != null &&
+    Number.isFinite(Number(birthMonth)) &&
+    Number.isFinite(Number(birthDay));
+  const hasHour = birthHour != null && Number.isFinite(Number(birthHour));
 
   let year = rawYear;
   let precision = 'year';
@@ -86,11 +91,12 @@ export const resolveLifeTrigram = (
       month: Number(birthMonth),
       day: Number(birthDay),
       hour: hasHour ? Number(birthHour) : 0,
+      second: birthSecond ?? 0,
       minute: Number.isFinite(Number(birthMinute)) ? Number(birthMinute) : 0,
     };
     const resolved = resolveLiChunYear(parts);
     if (resolved !== null) year = resolved;
-    precision = hasHour ? 'minute' : 'day';
+    precision = !hasHour ? 'day' : birthSecond === undefined ? 'minute' : 'second';
     const lichun = resolveLiChun(rawYear);
     lichunAt = lichun ? lichun.iso : null;
   }
@@ -202,6 +208,7 @@ export const buildBazhaiChart = ({
   birthDay,
   birthHour,
   birthMinute,
+  birthSecond,
   gender,
   sitting = null,
 }) => {
@@ -210,6 +217,7 @@ export const buildBazhaiChart = ({
     birthDay,
     birthHour,
     birthMinute,
+    birthSecond,
   });
   if (!life) return null;
   const younian = buildYounianMap(life.cn);
@@ -349,6 +357,7 @@ export const buildAlmanac = ({ year, month, day }) => {
   if (![y, m, d].every(Number.isFinite)) return null;
 
   const solar = Solar.fromYmd(y, m, d);
+  const notice = lunarBoundaryNotice(y, m, d);
   const lunar = solar.getLunar();
 
   // 术数通书年柱以立春为界，不是春节。春节后、立春前仍属上一年干支。
@@ -375,6 +384,7 @@ export const buildAlmanac = ({ year, month, day }) => {
       day: lunar.getDayInGanZhi(),
     },
     lunarDate: {
+      ...(notice ? { notice } : {}),
       year: lunar.getYear(),
       month: lunar.getMonth(),
       day: lunar.getDay(),

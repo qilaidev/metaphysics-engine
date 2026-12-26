@@ -15,7 +15,7 @@ import { bazi, baziJson } from '../helpers.mjs';
  *
  * 只钉一个方向：**声明可复现的必须真的可复现**。
  * 反方向（标了 not-reproducible 的是不是真的会变）在一次运行里证不了：
- * `calc daily` 的不可复现来自"隔天就变"，同一秒内连调两次当然一样。
+ * 未给日期时 `calc daily` 的不可复现来自"隔天就变"，同一秒内连调两次当然一样。
  */
 
 const schema = () => baziJson(['schema', '--scope', 'capability']).payload.data;
@@ -31,13 +31,7 @@ const REPRODUCIBLE_WITH_EXAMPLE = new Set(['deterministic', 'conditional']);
 
 test('引擎在跑时，声明可复现的能力必须真的可复现', async (t) => {
   const status = baziJson(['stack', 'status']).payload;
-  if (!status.data?.ready) {
-    // 不是 t.skip：那样会静默变绿。让整条用例失败太吵，所以这里退而求其次 ——
-    // diagnostic 会出现在 `bazi test engine` 的输出里，而目标级的跳过由
-    // test.mjs 的 blockedReason 负责（`--fail-on-skip` 能把它变成硬失败）。
-    t.diagnostic('引擎未就绪，跳过可复现性验证；先跑 bazi stack up');
-    return;
-  }
+  assert.ok(status.data?.ready, '引擎未就绪，无法验证可复现性。请先跑 bazi stack up');
 
   for (const entry of schema().catalog) {
     if (!REPRODUCIBLE_WITH_EXAMPLE.has(entry.reproducibility)) continue;
@@ -53,7 +47,7 @@ test('引擎在跑时，声明可复现的能力必须真的可复现', async (t
       .filter((example) => example && !example.includes('"'))
       .map(argvFromExample)
       .find((candidate) => required.every((name) => candidate.includes(`--${name}`)));
-    if (!argv) continue;
+    assert.ok(argv, entry.name + ' 缺少满足可复现条件的示例，无法验证');
 
     await t.test(`${entry.name} 连调两次结果一致`, () => {
       const first = bazi([...argv, '--json']);
@@ -68,4 +62,88 @@ test('引擎在跑时，声明可复现的能力必须真的可复现', async (t
       );
     });
   }
+});
+
+test('真实引擎交节前一秒与当秒换柱，文本提示只给分钟的不确定性', () => {
+  const calc = (stamp) => ['calc', 'bazi', '--birth', '2024-02-04T' + stamp, '--gender', 'male'];
+  const previous = baziJson(calc('16:27:06')).payload.data;
+  const next = baziJson(calc('16:27:07')).payload.data;
+  assert.equal(previous.pillars.year.charBranch, '卯');
+  assert.equal(next.pillars.year.charBranch, '辰');
+  const text = bazi(calc('16:27'));
+  assert.equal(text.code, 0);
+  assert.match(text.stdout, /这一分钟内交节/);
+  assert.match(text.stdout, /起运/);
+  assert.doesNotMatch(text.stdout, /\[object Object\]|undefined/);
+});
+
+test('时间起卦重放和六爻交节分钟', () => {
+  const args = ['cast', 'iching', '--method', 'time', '--date', '2024-02-04', '--hour', '16'];
+  const first = baziJson(args);
+  assert.equal(first.code, 0);
+  assert.equal(first.payload.data.timeContext.year, 2024);
+  assert.equal(baziJson(args).stdout, first.stdout);
+  for (const [minute, branch] of [
+    ['27', '丑'],
+    ['28', '寅'],
+  ]) {
+    const chart = baziJson([
+      'calc',
+      'liuyao',
+      '--lines',
+      '110011',
+      '--date',
+      '2024-02-04',
+      '--hour',
+      '16',
+      '--minute',
+      minute,
+    ]);
+    assert.equal(chart.payload.data.castDate.monthBranch, branch);
+  }
+});
+
+test('合盘保留双方出生精度，逐柱显示交叉关系和中文五行', () => {
+  const args = [
+    'calc',
+    'synastry',
+    '--a',
+    '1990-05-20T14:32:15',
+    '--b',
+    '1999-01-12T02:02:09',
+    '--a-gender',
+    'male',
+    '--b-gender',
+    'female',
+    '--b-timezone',
+    'America/New_York',
+  ];
+  const { stdout, code } = bazi(args);
+  assert.equal(code, 0, stdout);
+  assert.match(stdout, /甲方 .*14:32:15/);
+  assert.match(stdout, /乙方 .*02:02:09/);
+  assert.match(stdout, /甲方[年月日时]柱 .*对乙方[年月日时]柱/);
+  assert.match(stdout, /半合火/);
+  assert.doesNotMatch(stdout, /undefined|Wood|Fire|Metal|Earth|Water/);
+  const { payload } = baziJson(args);
+  assert.equal(payload.data.personB.chartTime.termReference.hour, 15);
+});
+
+test('上升点零度边界和预测朔日的历表分歧，文本输出明确提示', () => {
+  const rising = bazi([
+    'calc',
+    'rising',
+    '--birth',
+    '2075-01-01T11:15',
+    '--tz-offset',
+    '0',
+    '--location',
+    '0,0',
+  ]);
+  assert.equal(rising.code, 0, rising.stdout);
+  assert.match(rising.stdout, /星座边界/);
+  assert.doesNotMatch(rising.stdout, /Mar 21/, '上升星座不应显示太阳星座的日期区间');
+  const almanac = bazi(['calc', 'almanac', '--date', '2057-09-28']);
+  assert.equal(almanac.code, 0, almanac.stdout);
+  assert.match(almanac.stdout, /香港天文台/);
 });

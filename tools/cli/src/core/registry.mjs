@@ -30,7 +30,7 @@ export const KINDS = ['capability', 'ops'];
  *   not-reproducible  同样输入不保证同样输出（重新随机，或恒取引擎当下）
  *
  * 曾经这份数据按命令树的第一段一刀切（calc 全确定、cast 全不确定），两边都是错的：
- * `calc daily` 压根没有日期参数可给，恒不可复现；`cast iching --numbers` 是确定性的。
+ * 流日可指定日期，时间起卦可指定日期和小时，数字起卦可指定三个数字。
  * 调用方照着一刀切的标注去做回归比对，会拿到一个每天都在变的"基准"。
  */
 export const REPRODUCIBILITY_KEYS = ['deterministic', 'conditional', 'not-reproducible'];
@@ -75,6 +75,7 @@ export const defineCommand = (spec) => {
     usage: spec.usage || '',
     args: spec.args || [],
     flags: spec.flags || [],
+    allowPassthrough: !!spec.allowPassthrough,
     examples: spec.examples || [],
     /**
      * 契约三件套。都可以由父节点继承（见 inheritContract）：整棵 calc 子树同为
@@ -111,18 +112,26 @@ const matchChild = (node, token) =>
 export const resolveCommand = (root, argv) => {
   let node = root;
   const commandPath = [];
+  const globals = [];
   let index = 0;
   while (index < argv.length) {
     const token = argv[index];
     if (token === '--') break;
-    if (token.startsWith('-')) break;
+    // 只在寻找子命令时移开通用布尔开关，进入叶子后值的位置保持不变。
+    if (node.commands.length && token.startsWith('-')) {
+      const name = token.split('=')[0].replace(/^--(?:no-)?|^-/, '');
+      if (!GLOBAL_FLAGS.some((f) => f.name === name || f.alias === name)) break;
+      globals.push(token);
+      index++;
+      continue;
+    }
     const child = matchChild(node, token);
     if (!child) break;
     node = child;
     commandPath.push(child.name);
     index += 1;
   }
-  return { node, commandPath, rest: argv.slice(index) };
+  return { node, commandPath, rest: [...globals, ...argv.slice(index)] };
 };
 
 /**
@@ -186,11 +195,18 @@ const assertRequired = (node, flags, positionals) => {
 const coerce = (spec, raw) => {
   if (spec.type === 'number') {
     const value = Number(raw);
-    if (!Number.isFinite(value)) {
+    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(raw.trim()) || !Number.isFinite(value)) {
       throw usageError(`--${spec.name} 需要一个数字，收到 "${raw}"`);
+    }
+    if (
+      spec.integer &&
+      (!Number.isSafeInteger(value) || value < spec.minimum || value > spec.maximum)
+    ) {
+      throw usageError(`--${spec.name} 需要 ${spec.minimum}..${spec.maximum} 的整数`);
     }
     return value;
   }
+  if (!raw.trim()) throw usageError(`--${spec.name} 不能为空`);
   return raw;
 };
 
@@ -205,6 +221,15 @@ export const parseArgs = (node, rest) => {
   const flags = {};
   const positionals = [];
   const passthrough = [];
+  const assign = (spec, value) => {
+    if (spec.type === 'list') {
+      flags[spec.name] = [...(flags[spec.name] || []), value];
+      return;
+    }
+    if (Object.hasOwn(flags, spec.name) && flags[spec.name] !== value)
+      throw usageError(`--${spec.name} 重复且取值冲突，请只保留一个值`);
+    flags[spec.name] = value;
+  };
   let i = 0;
 
   while (i < rest.length) {
@@ -215,62 +240,32 @@ export const parseArgs = (node, rest) => {
       break;
     }
 
-    if (token.startsWith('--')) {
-      const body = token.slice(2);
-      const eq = body.indexOf('=');
-      const rawName = eq >= 0 ? body.slice(0, eq) : body;
-      const inlineValue = eq >= 0 ? body.slice(eq + 1) : undefined;
-
-      if (rawName.startsWith('no-') && !flagSpecFor(node, rawName)) {
-        const spec = flagSpecFor(node, rawName.slice(3));
-        if (spec && spec.type === 'boolean') {
-          flags[spec.name] = false;
-          i += 1;
-          continue;
-        }
-      }
-
-      const spec = flagSpecFor(node, rawName);
-      if (!spec) {
-        throw usageError(`未知选项 --${rawName}`, {
-          next: `bazi ${node.name === 'bazi' ? '' : node.name} --help`.trim(),
-        });
-      }
+    if (token.startsWith('-') && token.length > 1) {
+      const long = token.startsWith('--');
+      const eq = long ? token.indexOf('=') : -1;
+      const name = token.slice(long ? 2 : 1, eq < 0 ? undefined : eq);
+      const inline = eq >= 0 ? token.slice(eq + 1) : undefined;
+      const direct = flagSpecFor(node, name);
+      const negated = !direct && long && name.startsWith('no-');
+      const spec = negated ? flagSpecFor(node, name.slice(3)) : direct;
+      if (!spec || (negated && spec.type !== 'boolean'))
+        throw usageError(`未知选项 ${long ? '--' : '-'}${name}`);
       if (spec.type === 'boolean') {
-        flags[spec.name] = inlineValue === undefined ? true : inlineValue !== 'false';
-        i += 1;
+        if (inline !== undefined && (negated || !['true', 'false'].includes(inline)))
+          throw usageError(`--${name} ${negated ? '不能附带取值' : '只接受 true 或 false'}`);
+        assign(spec, !negated && inline !== 'false');
+        i++;
         continue;
       }
-      const value = inlineValue !== undefined ? inlineValue : rest[i + 1];
-      if (value === undefined || (inlineValue === undefined && value.startsWith('--'))) {
+      const value = inline ?? rest[i + 1];
+      if (
+        value === undefined ||
+        (inline === undefined && (value.startsWith('--') || /^-[a-zA-Z]$/.test(value)))
+      ) {
         throw usageError(`--${spec.name} 缺少取值`);
       }
-      const coerced = coerce(spec, value);
-      if (spec.type === 'list') {
-        flags[spec.name] = [...(flags[spec.name] || []), coerced];
-      } else {
-        flags[spec.name] = coerced;
-      }
-      i += inlineValue !== undefined ? 1 : 2;
-      continue;
-    }
-
-    if (token.startsWith('-') && token.length > 1) {
-      const spec = flagSpecFor(node, token.slice(1));
-      if (!spec) {
-        throw usageError(`未知选项 ${token}`, { next: `bazi ${node.name} --help` });
-      }
-      if (spec.type === 'boolean') {
-        flags[spec.name] = true;
-        i += 1;
-        continue;
-      }
-      const value = rest[i + 1];
-      if (value === undefined) throw usageError(`${token} 缺少取值`);
-      const coerced = coerce(spec, value);
-      if (spec.type === 'list') flags[spec.name] = [...(flags[spec.name] || []), coerced];
-      else flags[spec.name] = coerced;
-      i += 2;
+      assign(spec, coerce(spec, value));
+      i += inline === undefined ? 2 : 1;
       continue;
     }
 
@@ -286,7 +281,13 @@ export const parseArgs = (node, rest) => {
   }
 
   // --help 要放行：否则 `bazi calc bazi --help` 会先炸在缺参上，帮助永远看不到。
-  if (!flags.help) assertRequired(node, flags, positionals);
+  if (!flags.help) {
+    assertRequired(node, flags, positionals);
+    if (node.run && !node.args.some((a) => a.variadic) && positionals.length > node.args.length)
+      throw usageError('多余的位置参数，请检查参数名或用引号包裹带空格的值');
+    if (passthrough.length && !node.allowPassthrough)
+      throw usageError('此命令不支持在 -- 之后透传参数');
+  }
 
   return { flags, positionals, passthrough };
 };
@@ -295,7 +296,10 @@ export const parseArgs = (node, rest) => {
 
 const flagLine = (spec) => {
   const alias = spec.alias ? `-${spec.alias}, ` : '    ';
-  const value = spec.type === 'boolean' ? '' : ` <${spec.type === 'list' ? 'value…' : spec.type}>`;
+  const value =
+    spec.type === 'boolean'
+      ? ''
+      : ` <${spec.type === 'list' ? 'value…' : spec.integer ? 'integer' : spec.type}>`;
   const left = `  ${alias}--${spec.name}${value}`;
   const choices = spec.choices ? ` (${spec.choices.join('|')})` : '';
   const mark = spec.required ? ' [必填]' : '';
@@ -325,9 +329,11 @@ export const renderHelp = (node, commandPath, contract = inheritContract(node)) 
   if (contract.effect || contract.reproducibility) {
     if (contract.effect) lines.push(`副作用: ${EFFECT_CN[contract.effect] || contract.effect}`);
     if (contract.reproducibility) {
-      const { key, requires } = contract.reproducibility;
+      const { key, requires, note } = contract.reproducibility;
       const detail = requires?.length ? `：${requires.map((r) => `--${r}`).join(' ')}` : '';
-      lines.push(`可复现性: ${REPRODUCIBILITY_CN[key] || key}${detail}`);
+      lines.push(
+        `可复现性: ${key === 'conditional' && note ? note : (REPRODUCIBILITY_CN[key] || key) + detail}`
+      );
     }
     lines.push('');
   }

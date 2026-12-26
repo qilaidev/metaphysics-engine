@@ -6,8 +6,8 @@ Only the latest release on the `main` branch is actively supported with security
 
 | Version        | Supported |
 | -------------- | --------- |
-| `main` (0.3.x) | Yes       |
-| `< 0.3.0`      | No        |
+| `main` (0.4.x) | Yes       |
+| `< 0.4.0`      | No        |
 
 ## Reporting a Vulnerability
 

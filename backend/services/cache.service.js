@@ -68,7 +68,9 @@ export const buildBaziCacheKey = (data) => {
   }
 
   // 旧版时区和经度算法的缓存不可复用。无时区、无地点的历史键保持不变。
-  const suffix = locationToken || timezone || timezoneOffsetMinutes !== null ? ['clock2'] : [];
+  const suffix = locationToken || timezone || timezoneOffsetMinutes !== null ? ['clock4'] : [];
+  // 显式的 :00 也保留输入精度，响应中的 corrected/used 带秒。
+  if (data.birthSecond !== undefined) suffix.push(`s${data.birthSecond}`);
   if (birthMinute) suffix.push(`m${birthMinute}`);
   if (locationToken) suffix.push(locationToken);
   if (timezoneOffsetMinutes !== null) suffix.push(`tz${timezoneOffsetMinutes}`);

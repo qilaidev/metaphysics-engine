@@ -30,33 +30,52 @@ const BIRTH_PROPS = {
   birthDay: { type: 'integer', minimum: 1, maximum: 31, example: 20 },
   birthHour: { type: 'integer', minimum: 0, maximum: 23, example: 14 },
   birthMinute: { type: 'integer', minimum: 0, maximum: 59, default: 0 },
+  birthSecond: {
+    type: 'integer',
+    minimum: 0,
+    maximum: 59,
+    description: '出生秒数。省略按 00 秒比较节气，起运仍按分钟折算。',
+  },
   gender: { type: 'string', enum: ['male', 'female'], example: 'male' },
+};
+
+const GEO_PROPS = {
+  birthLocation: { type: 'string', description: '城市名或纬度,经度' },
+  timezone: { type: 'string', example: 'Asia/Shanghai' },
+  timezoneOffsetMinutes: { type: 'integer', minimum: -840, maximum: 840 },
+  trueSolarTime: { type: 'boolean' },
+};
+const CAST_FRACTION = {
+  minute: {
+    type: 'integer',
+    minimum: 0,
+    maximum: 59,
+    description: '须同时指定 hour。给了 hour 时默认 0。',
+  },
+  second: {
+    type: 'integer',
+    minimum: 0,
+    maximum: 59,
+    description: '须同时指定 hour 和 minute，交节当秒起用新节气。',
+  },
 };
 
 export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
   openapi: '3.0.3',
   info: {
     title: 'Metaphysics Engine API',
-    version: '2.0.0',
+    version: '2.1.0',
     description: [
-      '中国传统术数的算法能力层：八字、紫微斗数、六爻纳甲、大六壬、奇门遁甲、八宅风水、',
-      '择吉、姓名五格，以及塔罗、周易起卦、星座、合盘。',
+      'Metaphysics Engine 提供八字、紫微斗数、六爻、大六壬、奇门遁甲、八宅、黄历、姓名五格、',
+      '节气查询、周易、塔罗、星座与合盘计算。各流派规则见 backend/constants/rulings.js。',
       '',
-      '**结构归引擎，断语归调用方**（口径真源 `constants/rulings.js`，响应 `school` 字段回传本次选用）：' +
-        '盘怎么排（三传、安星、排局、游年）有唯一正确答案，' +
-        '引擎必须算准；盘怎么解（庙旺利陷、奇门格局）各家分歧大，引擎只把断语所需的原料给全。',
-      '有流派分歧的排盘口径（藏干权重、闰月归属、拆补定局、转盘排星）一律登记在 rulings.js，' +
-        '并由 `rulings_lock` 测试钉死；换派只改那里。',
+      '出生时间支持秒。八字按同一瞬间在东八区的时间比较节气，日柱与时柱采用当地排盘时间。',
+      '请检查 chartTime 的时间依据和临界提示。起运仍按分钟折算。',
       '',
-      '**无状态**：不存数据、不认用户、没有数据库。同样的入参永远得到同样的结果，',
-      '可以随意水平扩容，也不需要迁移或备份。',
+      '计算无需数据库，八字结果可以缓存。要复现结果，请固定日期与时刻、时区、地点及抽牌种子。',
+      '可选 AI 解读会受供应商与模型影响，调用外部服务可能产生费用。',
       '',
-      '**无鉴权**：所有端点都是公开的，靠限流而不是身份来控制成本。',
-      '需要访问控制请放在反向代理层。唯一带凭据的是 `/api-docs`（Basic）和 `/metrics`（Bearer），',
-      '它们都不是能力端点。',
-      '',
-      '`/ai-interpret` 这类端点会调用外部大模型，是唯一有副作用（花钱、可能超时）的一类；',
-      '排盘类端点纯本地计算。',
+      '业务接口默认无需身份验证。公网部署请在网关限制访问。生产环境文档使用 Basic Auth，指标使用 Bearer token。',
     ].join('\n'),
   },
   servers: [{ url: baseUrl || 'http://localhost:4000', description: 'API 服务器' }],
@@ -128,6 +147,21 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
           hour: ref('Pillar'),
         },
       },
+      SolarTerm: {
+        type: 'object',
+        required: ['name', 'iso', 'at', 'isMidQi', 'longitude'],
+        properties: {
+          name: { type: 'string', example: '立春' },
+          iso: {
+            type: 'string',
+            example: '2024-02-04 16:27:07',
+            description: '东八区墙钟，精度受历表限制',
+          },
+          at: { type: 'object', description: '年月日时分秒' },
+          isMidQi: { type: 'boolean' },
+          longitude: { type: 'integer', description: '太阳黄经（度）', minimum: 0, maximum: 345 },
+        },
+      },
       TrueSolarTime: {
         type: 'object',
         nullable: true,
@@ -138,6 +172,8 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
           applied: { type: 'boolean' },
           correctionMinutes: { type: 'number', description: '相对输入钟表时间的总偏移分钟数' },
           longitudeCorrection: { type: 'number', description: '经度差校正分钟数' },
+          eotModel: { type: 'string', example: 'apparent-solar-hour-angle' },
+          extrapolated: { type: 'boolean', description: '超出均时差近似模型的参考年代' },
           eotCorrection: { type: 'number', description: '均时差校正分钟数' },
           dstCorrection: { type: 'number', description: '1986–1991 中国夏令时归一分钟数' },
           timezoneDefaulted: { type: 'string', nullable: true },
@@ -197,7 +233,13 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
       BaziUnknownHourRequest: {
         type: 'object',
         required: ['birthYear', 'birthMonth', 'birthDay', 'gender', 'unknownHour'],
-        not: { anyOf: [{ required: ['birthHour'] }, { required: ['birthMinute'] }] },
+        not: {
+          anyOf: [
+            { required: ['birthHour'] },
+            { required: ['birthMinute'] },
+            { required: ['birthSecond'] },
+          ],
+        },
         properties: {
           birthYear: BIRTH_PROPS.birthYear,
           birthMonth: BIRTH_PROPS.birthMonth,
@@ -355,6 +397,20 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
               '差一个时辰即差一柱。locationResolution 说明出生地解析的结果。',
             properties: {
               used: { type: 'object' },
+              termReference: { type: 'object', description: '换算至 UTC+08:00 的交节参照时刻' },
+              dstNormalized: { type: 'object', nullable: true },
+              monthBoundary: {
+                type: 'object',
+                properties: {
+                  currentJie: ref('SolarTerm'),
+                  nextJie: ref('SolarTerm'),
+                  notice: { type: 'string', description: '交节临界或超出核验年代时的历表精度提示' },
+                  minuteAmbiguous: {
+                    type: 'boolean',
+                    description: '未给秒且输入分钟内换月，建议核实出生秒数',
+                  },
+                },
+              },
               trueSolarTime: ref('TrueSolarTime'),
               locationResolution: ref('LocationResolution'),
             },
@@ -536,7 +592,7 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
         tags: ['八字'],
         summary: '八字排盘',
         description:
-          '传 unknownHour: true 并省略时分可按分钟枚举出生日期。单盘命中缓存时响应头 `x-bazi-cache: hit`，否则 `miss`——缓存只影响延迟，不影响结果。',
+          '传 unknownHour: true 并省略时分秒可按分钟枚举出生日期。单盘命中缓存时响应头 `x-bazi-cache: hit`，否则 `miss`——缓存只影响延迟，不影响结果。',
         requestBody: {
           required: true,
           content: {
@@ -669,6 +725,12 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
             type: 'object',
             properties: {
               palaces: { type: 'array', items: { type: 'object' } },
+              lunar: {
+                type: 'object',
+                properties: {
+                  notice: { type: 'string', description: '接近午夜的朔日存在历表分歧时给出' },
+                },
+              },
               flowYear: { type: 'object', nullable: true, description: '给了 flowYear 才有' },
               chartTime: { type: 'object', description: '实际所用时刻、真太阳时与夏令时归一记录' },
               timezoneOffsetMinutes: { type: 'integer', nullable: true },
@@ -788,7 +850,7 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
         tags: ['周易'],
         summary: '起卦',
         description:
-          'method=number 需要恰好三个数字；method=time 用服务器当前时间起卦，此时 numbers 被忽略。' +
+          'method=number 需要三个正整数。method=time 使用东八区当前时间，可指定年月日时复现。' +
           '响应含本卦、之卦、互错综三变卦，以及逐爻的老少阴阳与《周易》爻辞（detailedLines）。',
         requestBody: {
           content: {
@@ -797,9 +859,13 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
                 type: 'object',
                 properties: {
                   method: { type: 'string', enum: ['number', 'time'], default: 'number' },
+                  year: BIRTH_PROPS.birthYear,
+                  month: BIRTH_PROPS.birthMonth,
+                  day: BIRTH_PROPS.birthDay,
+                  hour: BIRTH_PROPS.birthHour,
                   numbers: {
                     type: 'array',
-                    items: { type: 'integer' },
+                    items: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
                     minItems: 3,
                     maxItems: 3,
                   },
@@ -821,7 +887,18 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
                   'opposite 错卦（六爻阴阳互易，论事之反面）、reversed 综卦（六爻倒置，论对方所见）。',
               },
               changingLines: { type: 'array', items: { type: 'integer' } },
-              timeContext: { type: 'object', nullable: true },
+              timeContext: {
+                type: 'object',
+                nullable: true,
+                properties: {
+                  lunar: {
+                    type: 'object',
+                    properties: {
+                      notice: { type: 'string', description: '接近午夜的朔日存在历表分歧时给出' },
+                    },
+                  },
+                },
+              },
               method: { type: 'string' },
             },
           }),
@@ -836,7 +913,7 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
         description:
           '给定六爻与动爻，装出可断之卦：卦名、八宫归属、世应、纳甲干支、六亲、六神、伏神、旬空、动爻变卦，' +
           '卦上带《周易》卦辞与大象、每爻带爻辞。' +
-          '不给起卦日期则取服务器当日，此时结果不可复现 —— 响应的 castDate 会回显实际所用日期。',
+          '年月日须同给，省略则取东八区当日，此时结果不可复现 —— 响应的 castDate 会回显实际所用日期。',
         requestBody: {
           required: true,
           content: {
@@ -855,9 +932,11 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
                   changingLines: {
                     type: 'array',
                     items: { type: 'integer', minimum: 1, maximum: 6 },
+                    uniqueItems: true,
                     description: '动爻位置，1 为初爻',
                   },
-                  year: { type: 'integer' },
+                  ...CAST_FRACTION,
+                  year: BIRTH_PROPS.birthYear,
                   month: { type: 'integer', minimum: 1, maximum: 12 },
                   day: { type: 'integer', minimum: 1, maximum: 31 },
                   hour: {
@@ -921,7 +1000,7 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
         tags: ['大六壬'],
         summary: '大六壬起课',
         description:
-          '月将加时得天地盘，起四课、三传、十二天将。不给日期时辰则取服务器当下。' +
+          '月将加时得天地盘，起四课、三传、十二天将。年月日须同给。未指定时辰取东八区当前时分秒。' +
           '三传九宗门全备：贼克（元首/重审）、比用（知一）、涉害（含见机/察微）、遥克（蒿矢/弹射）、' +
           '昴星（虎视/冬蛇掩目）、别责、八专、伏吟（自任/自信）、返吟（无亲）。' +
           '取传次第：贼克 → 比用 → 涉害 → 八专 → 遥克 → 别责/昴星；伏吟、返吟因天地盘特殊先行判定。' +
@@ -936,7 +1015,8 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
               schema: {
                 type: 'object',
                 properties: {
-                  year: { type: 'integer' },
+                  ...CAST_FRACTION,
+                  year: BIRTH_PROPS.birthYear,
                   month: { type: 'integer', minimum: 1, maximum: 12 },
                   day: { type: 'integer', minimum: 1, maximum: 31 },
                   hour: { type: 'integer', minimum: 0, maximum: 23, description: '占时' },
@@ -987,20 +1067,21 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
         tags: ['奇门遁甲'],
         summary: '奇门遁甲排盘',
         description:
-          '定节气三元 → 阴阳遁与局数 → 地盘三奇六仪 → 值符值使 → 转天盘九星八门八神。' +
+          '年月日须同给。未指定时辰取东八区当前时分秒。定节气三元 → 阴阳遁与局数 → 地盘三奇六仪 → 值符值使 → 转天盘九星八门八神。' +
           '口径：定局用**拆补法**（符头定元），天盘用**转盘法**。' +
           '八神第五第六位取白虎、玄武（现代通行简化派）；古法阳遁用勾陈朱雀。' +
           '入墓按五行墓库（木墓坤二、火土墓乾六、金墓艮八、水墓巽四）。\n' +
           '格局**命名**（青龙返首、飞鸟跌穴之类）不实现 —— 那属断语层，各家出入极大。' +
           '但格局所依据的**关系量**一律给出：每宫 relations 含天地盘干生克、星宫与门宫生克、' +
-          '门迫（宫克门）、宫内伏吟、旬空、驿马、天盘干入墓、六仪击刑 —— 那些是客观事实，不是吉凶判断。',
+          '门迫（门克宫）、宫内伏吟、旬空、驿马、天盘干入墓、六仪击刑 —— 那些是客观事实，不是吉凶判断。',
         requestBody: {
           content: {
             'application/json': {
               schema: {
                 type: 'object',
                 properties: {
-                  year: { type: 'integer' },
+                  ...CAST_FRACTION,
+                  year: BIRTH_PROPS.birthYear,
                   month: { type: 'integer', minimum: 1, maximum: 12 },
                   day: { type: 'integer', minimum: 1, maximum: 31 },
                   hour: { type: 'integer', minimum: 0, maximum: 23 },
@@ -1051,7 +1132,7 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
         description:
           '由出生年与性别定本命卦（男 11 减、女加四，得五者男寄坤女寄艮），' +
           '再以变爻法排八方游年星。给了月日则以**立春**为界定年，不是元旦；' +
-          '交节精确到分，故立春当天出生的要一并给出 birthHour，' +
+          '交节可指定到秒，故立春当天出生的要一并给出 birthHour，' +
           '否则只能按当日零点算，响应里 lifeTrigram.precision 会标成 day。',
         requestBody: {
           required: true,
@@ -1070,7 +1151,8 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
                     maximum: 23,
                     description: '立春当天定年靠它。不给则按当日零点算。',
                   },
-                  birthMinute: { type: 'integer', minimum: 0, maximum: 59 },
+                  birthMinute: BIRTH_PROPS.birthMinute,
+                  birthSecond: BIRTH_PROPS.birthSecond,
                   gender: { type: 'string', enum: ['male', 'female'] },
                   sitting: {
                     type: 'string',
@@ -1090,7 +1172,7 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
               lifeTrigram: {
                 type: 'object',
                 description:
-                  '本命卦、卦数、方位、东西四命，以及 precision（year/day/minute）与该年立春时刻',
+                  '本命卦、卦数、方位、东西四命，以及 precision（year/day/minute/second）与该年立春时刻',
               },
               younian: { type: 'array', items: { type: 'object' }, description: '八方游年星' },
               auspiciousDirections: { type: 'array', items: { type: 'string' } },
@@ -1141,7 +1223,12 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
             type: 'object',
             properties: {
               ganzhi: { type: 'object', description: '年柱以立春为界，不是春节' },
-              lunarDate: { type: 'object' },
+              lunarDate: {
+                type: 'object',
+                properties: {
+                  notice: { type: 'string', description: '接近午夜的朔日存在历表分歧时给出' },
+                },
+              },
               zhiXing: { type: 'string', description: '建除十二神' },
               xiu: { type: 'object', description: '二十八宿及其吉凶' },
               tianShen: {
@@ -1294,23 +1381,19 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
       post: {
         tags: ['星座'],
         summary: '上升星座',
-        description: '需要精确到分的出生时间、时区偏移和经纬度——上升星座对这几项都极敏感。',
+        description: '出生时间可带秒。指定 IANA 时区或固定 UTC 偏移之一。',
         requestBody: {
           required: true,
           content: {
             'application/json': {
               schema: {
                 type: 'object',
-                required: [
-                  'birthDate',
-                  'birthTime',
-                  'timezoneOffsetMinutes',
-                  'latitude',
-                  'longitude',
-                ],
+                required: ['birthDate', 'birthTime', 'latitude', 'longitude'],
+                oneOf: [{ required: ['timezone'] }, { required: ['timezoneOffsetMinutes'] }],
                 properties: {
                   birthDate: { type: 'string', format: 'date', example: '1990-05-20' },
-                  birthTime: { type: 'string', example: '14:30' },
+                  birthTime: { type: 'string', example: '14:30:15' },
+                  timezone: GEO_PROPS.timezone,
                   timezoneOffsetMinutes: {
                     type: 'integer',
                     minimum: -840,
@@ -1334,7 +1417,32 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
         responses: {
           200: json({
             type: 'object',
-            properties: { rising: ref('ZodiacSign'), ascendant: { type: 'number' } },
+            properties: {
+              rising: ref('ZodiacSign'),
+              ascendant: {
+                type: 'object',
+                properties: {
+                  longitude: { type: 'number' },
+                  localSiderealTime: { type: 'number', description: '小时' },
+                },
+              },
+              precision: { type: 'string' },
+              signBoundary: {
+                type: 'object',
+                properties: {
+                  longitude: {
+                    type: 'number',
+                    description: '用于判定星座的黄经，保留六位小数供检查舍入边界',
+                  },
+                  distanceDegrees: { type: 'number' },
+                  nearBoundary: {
+                    type: 'boolean',
+                    description: '距离星座边界小于 0.01°，建议核实出生时间和位置',
+                  },
+                },
+              },
+              timezoneOffsetMinutes: { type: 'integer' },
+            },
           }),
           400: errorResponse('日期、时间、时区偏移或经纬度非法'),
           500: errorResponse('无法解析出上升星座'),
@@ -1397,11 +1505,13 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
                 properties: {
                   personA: {
                     type: 'object',
-                    properties: { ...BIRTH_PROPS, name: { type: 'string' } },
+                    required: ['birthYear', 'birthMonth', 'birthDay', 'birthHour', 'gender'],
+                    properties: { ...BIRTH_PROPS, ...GEO_PROPS, name: { type: 'string' } },
                   },
                   personB: {
                     type: 'object',
-                    properties: { ...BIRTH_PROPS, name: { type: 'string' } },
+                    required: ['birthYear', 'birthMonth', 'birthDay', 'birthHour', 'gender'],
+                    properties: { ...BIRTH_PROPS, ...GEO_PROPS, name: { type: 'string' } },
                   },
                 },
               },
@@ -1416,6 +1526,7 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
                 type: 'object',
                 properties: {
                   name: { type: 'string' },
+                  chartTime: { type: 'object' },
                   dayMaster: { type: 'string' },
                   element: { type: 'string' },
                 },
@@ -1424,6 +1535,7 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
                 type: 'object',
                 properties: {
                   name: { type: 'string' },
+                  chartTime: { type: 'object' },
                   dayMaster: { type: 'string' },
                   element: { type: 'string' },
                 },
@@ -1463,19 +1575,56 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
         },
       },
     },
+    '/api/calendar/jieqi': {
+      get: {
+        tags: ['历法'],
+        summary: '全年节气或指定时刻的节气区间',
+        description:
+          'UTC+08:00。传 YYYY 返回全年交节表，传 YYYY-MM-DD[THH:mm[:ss]] 返回所在及下一节气、节、中气和当日交节。缺省时间按零点。',
+        parameters: [
+          {
+            name: 'at',
+            in: 'query',
+            required: true,
+            schema: { type: 'string', example: '2024-02-04T16:27:07' },
+          },
+        ],
+        responses: {
+          200: json({
+            type: 'object',
+            properties: {
+              source: { type: 'string' },
+              offsetMinutes: { type: 'integer', example: 480 },
+              year: { type: 'integer' },
+              terms: { type: 'array', items: ref('SolarTerm') },
+              at: { type: 'object' },
+              notice: { type: 'string', description: '交节临界或超出核验年代时的历表精度提示' },
+              current: ref('SolarTerm'),
+              next: ref('SolarTerm'),
+              currentJie: ref('SolarTerm'),
+              nextJie: ref('SolarTerm'),
+              currentMidQi: ref('SolarTerm'),
+              nextMidQi: ref('SolarTerm'),
+              today: { type: 'array', items: ref('SolarTerm') },
+            },
+          }),
+          400: errorResponse('年份、日期或时刻非法'),
+        },
+      },
+    },
     '/api/calendar/daily': {
       get: {
         tags: ['历法'],
-        summary: '当日日柱与流日运势',
+        summary: '日柱与流日运势',
         description:
-          '不带出生参数时只返回当日日柱；出生参数要么一个不给，要么给全（缺一个就是 400），' +
-          '给全了才会算个人化的流日分数。',
+          'date 缺省取东八区当天。个人化流日须给全出生年月日时及性别，时区和真太阳时按八字规则处理。',
         parameters: [
-          { name: 'birthYear', in: 'query', schema: { type: 'integer' } },
-          { name: 'birthMonth', in: 'query', schema: { type: 'integer' } },
-          { name: 'birthDay', in: 'query', schema: { type: 'integer' } },
-          { name: 'birthHour', in: 'query', schema: { type: 'integer' } },
-          { name: 'gender', in: 'query', schema: { type: 'string', enum: ['male', 'female'] } },
+          { name: 'date', in: 'query', schema: { type: 'string', format: 'date' } },
+          ...Object.entries({ ...BIRTH_PROPS, ...GEO_PROPS }).map(([name, schema]) => ({
+            name,
+            in: 'query',
+            schema,
+          })),
         ],
         responses: {
           200: json({
@@ -1483,6 +1632,8 @@ export const buildOpenApiSpec = ({ baseUrl } = {}) => ({
             properties: {
               date: { type: 'string' },
               dailyPillar: { type: 'object' },
+              natalDay: ref('Pillar'),
+              chartTime: { type: 'object' },
               fortune: {
                 type: 'object',
                 description:

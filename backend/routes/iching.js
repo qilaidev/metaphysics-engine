@@ -2,7 +2,7 @@ import { logger } from '../config/logger.js';
 import express from 'express';
 import { hexagrams } from '../data/ichingHexagrams.js';
 import { withSchool } from '../constants/rulings.js';
-import { isValidCalendarDate } from '../utils/validation.js';
+import { isValidCalendarDate, parseInteger } from '../utils/validation.js';
 import { getShanghaiWallClock } from '../utils/timezone.js';
 import { generateAIContent } from '../services/ai.service.js';
 import { createAiGuard, resolveClientKey } from '../lib/concurrency.js';
@@ -41,11 +41,7 @@ router.post('/divine', (req, res) => {
     const body = req.body || {};
     const now = new Date();
     const shanghaiNow = getShanghaiWallClock(now);
-    const pickInt = (raw, fallback) => {
-      if (raw === undefined || raw === null || raw === '') return fallback;
-      const num = Number(raw);
-      return Number.isInteger(num) ? num : NaN;
-    };
+    const pickInt = (raw, fallback) => (raw === undefined ? fallback : parseInteger(raw));
     // 可指定 year/month/day/hour 以复现；缺省才取东八区此刻
     const hasExplicit =
       body.year !== undefined ||
@@ -95,7 +91,7 @@ router.post('/divine', (req, res) => {
     return res.status(400).json({ error: 'Provide three numbers for number divination.' });
   }
 
-  const parsedNumbers = inputNumbers.map((value) => Number(value));
+  const parsedNumbers = inputNumbers.map(parseInteger);
   // 梅花起卦的数是正整数：负数与小数此前被各自猜（上下卦取绝对值、动爻按带符号之和），互相矛盾
   if (parsedNumbers.some((value) => !Number.isInteger(value) || value < 1)) {
     return res.status(400).json({ error: 'Numbers must be positive integers.' });

@@ -5,6 +5,12 @@ export const parseBirthHour = (value) => {
   return typeof value === 'string' && /^\d{1,2}$/.test(value.trim()) ? Number(value) : NaN;
 };
 
+// 数字与十进制文本均可用，拒绝布尔、空白、数组和小数的隐式转换。
+export const parseInteger = (raw) => {
+  if (typeof raw === 'string' && /^-?\d+$/.test(raw.trim())) raw = Number(raw);
+  return Number.isSafeInteger(raw) ? raw : NaN;
+};
+
 export const isUrlTooLong = (req) => {
   const url = req?.originalUrl || req?.url || '';
   const MAX_URL_LENGTH = parseInt(process.env.MAX_URL_LENGTH) || 16384;
@@ -42,13 +48,17 @@ export const validateBaziInput = (raw, { allowUnknownHour = false } = {}) => {
   const unknown = raw?.unknownHour === true;
   if (
     (raw?.unknownHour !== undefined && typeof raw.unknownHour !== 'boolean') ||
-    (unknown && (!allowUnknownHour || raw.birthHour !== undefined || raw.birthMinute !== undefined))
+    (unknown &&
+      (!allowUnknownHour ||
+        raw.birthHour !== undefined ||
+        raw.birthMinute !== undefined ||
+        raw.birthSecond !== undefined))
   ) {
     return { ok: false, payload: null, reason: 'invalid' };
   }
-  const birthYear = Number(raw?.birthYear);
-  const birthMonth = Number(raw?.birthMonth);
-  const birthDay = Number(raw?.birthDay);
+  const birthYear = parseInteger(raw?.birthYear);
+  const birthMonth = parseInteger(raw?.birthMonth);
+  const birthDay = parseInteger(raw?.birthDay);
   const birthHour = parseBirthHour(raw?.birthHour);
   const genderRaw = raw?.gender;
   if (
@@ -85,11 +95,16 @@ export const validateBaziInput = (raw, { allowUnknownHour = false } = {}) => {
 
   let birthMinute;
   if (raw?.birthMinute !== undefined && raw?.birthMinute !== null && raw?.birthMinute !== '') {
-    const parsedMinute = Number(raw.birthMinute);
+    const parsedMinute = parseInteger(raw.birthMinute);
     if (!Number.isInteger(parsedMinute) || parsedMinute < 0 || parsedMinute > 59) {
       return { ok: false, payload: null, reason: 'invalid' };
     }
     birthMinute = parsedMinute;
+  }
+
+  if (raw.birthSecond !== undefined) {
+    const second = parseInteger(raw.birthSecond);
+    if (!(second >= 0 && second < 60)) return { ok: false, payload: null, reason: 'invalid' };
   }
 
   let timezoneOffsetMinutes;
@@ -98,7 +113,7 @@ export const validateBaziInput = (raw, { allowUnknownHour = false } = {}) => {
     raw?.timezoneOffsetMinutes !== null &&
     raw?.timezoneOffsetMinutes !== ''
   ) {
-    const parsedOffset = Number(raw.timezoneOffsetMinutes);
+    const parsedOffset = parseInteger(raw.timezoneOffsetMinutes);
     if (!Number.isInteger(parsedOffset) || parsedOffset < -840 || parsedOffset > 840) {
       return { ok: false, payload: null, reason: 'invalid' };
     }
@@ -122,6 +137,7 @@ export const validateBaziInput = (raw, { allowUnknownHour = false } = {}) => {
     birthLocation,
     timezone,
   };
+  if (raw.birthSecond !== undefined) normalizedPayload.birthSecond = parseInteger(raw.birthSecond);
   if (birthMinute !== undefined) normalizedPayload.birthMinute = birthMinute;
   else delete normalizedPayload.birthMinute;
   if (timezoneOffsetMinutes !== undefined) {

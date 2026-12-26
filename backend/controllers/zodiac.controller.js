@@ -1,6 +1,7 @@
 import { ZODIAC_PERIODS, ZODIAC_SIGNS } from '../constants/zodiac.js';
 import { withSchool } from '../constants/rulings.js';
-import { isValidCalendarDate } from '../utils/validation.js';
+import { buildBirthTimeMeta } from '../utils/timezone.js';
+import { isValidCalendarDate, parseInteger } from '../utils/validation.js';
 import {
   buildHoroscope,
   buildZodiacCompatibility,
@@ -55,7 +56,8 @@ export const getZodiacCompatibility = (req, res) => {
 };
 
 export const postZodiacRising = (req, res) => {
-  const { birthDate, birthTime, timezoneOffsetMinutes, latitude, longitude } = req.body || {};
+  const { birthDate, birthTime, timezone, timezoneOffsetMinutes, latitude, longitude } =
+    req.body || {};
 
   if (typeof birthDate !== 'string' || typeof birthTime !== 'string') {
     return res.status(400).json({ error: 'Birth date and time are required.' });
@@ -64,17 +66,19 @@ export const postZodiacRising = (req, res) => {
   const dateParts = birthDate.trim().split('-');
   const timeParts = birthTime.trim().split(':');
   const [birthYear, birthMonth, birthDay] = dateParts.map(Number);
-  const [birthHour, birthMinute] = timeParts.map(Number);
+  const [birthHour, birthMinute, birthSecond = 0] = timeParts.map(parseInteger);
 
   const dateValid =
     dateParts.length === 3 &&
+    /^\d{1,4}-\d{1,2}-\d{1,2}$/.test(birthDate.trim()) &&
     birthYear >= 1 &&
     birthYear <= 9999 &&
     isValidCalendarDate(birthYear, birthMonth, birthDay);
 
   const timeValid =
-    timeParts.length >= 2 &&
-    timeParts.length <= 3 &&
+    /^\d{1,2}:\d{2}(:\d{2})?$/.test(birthTime.trim()) &&
+    birthSecond >= 0 &&
+    birthSecond < 60 &&
     Number.isInteger(birthHour) &&
     Number.isInteger(birthMinute) &&
     birthHour >= 0 &&
@@ -82,16 +86,21 @@ export const postZodiacRising = (req, res) => {
     birthMinute >= 0 &&
     birthMinute <= 59;
 
-  const offsetMinutes = Number(timezoneOffsetMinutes);
+  const birth = { birthYear, birthMonth, birthDay, birthHour, birthMinute, birthSecond };
+  const byZone = timezone !== undefined;
+  const offsetMinutes =
+    byZone && typeof timezone === 'string' && dateValid && timeValid
+      ? buildBirthTimeMeta({ ...birth, timezone: timezone.trim() }).timezoneOffsetMinutes
+      : parseInteger(timezoneOffsetMinutes);
   const offsetValid =
-    timezoneOffsetMinutes !== null &&
-    timezoneOffsetMinutes !== '' &&
+    byZone !== (timezoneOffsetMinutes !== undefined) &&
     Number.isInteger(offsetMinutes) &&
-    offsetMinutes >= -840 &&
-    offsetMinutes <= 840;
+    Math.abs(offsetMinutes) <= 840;
 
-  const lat = Number(latitude);
-  const lon = Number(longitude);
+  const coordinate = (raw) =>
+    typeof raw === 'number' || (typeof raw === 'string' && raw.trim()) ? Number(raw) : NaN;
+  const lat = coordinate(latitude);
+  const lon = coordinate(longitude);
   // 地理极点（±90°）地平圈与天赤道平行，星体不升不落，上升点在几何上无定义
   const locationValid =
     latitude !== null &&
@@ -110,11 +119,7 @@ export const postZodiacRising = (req, res) => {
   }
 
   const result = calculateRisingSign({
-    birthYear,
-    birthMonth,
-    birthDay,
-    birthHour,
-    birthMinute,
+    ...birth,
     latitude: lat,
     longitude: lon,
     timezoneOffsetMinutes: offsetMinutes,
@@ -133,7 +138,9 @@ export const postZodiacRising = (req, res) => {
       dateRange: risingPayload.dateRange,
     },
     ascendant: result.ascendant,
-    precision: result.precision || 'simplified-gmst',
+    timezoneOffsetMinutes: offsetMinutes,
+    precision: result.precision,
+    signBoundary: result.signBoundary,
     school: result.school || null,
   });
 };

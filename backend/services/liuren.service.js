@@ -52,8 +52,8 @@ export const getHourBranch = (hour) => BRANCHES[Math.floor((Number(hour) + 1) / 
  * 定月将：取不晚于占日的最近一个**中气**，其对应之将即为当月月将。
  * 用节换将是另一派，本模块取中气派。
  */
-export const resolveMonthGeneral = (year, month, day, hour = 0, minute = 0) => {
-  const qi = resolveSolarTerm({ year, month, day, hour, minute }, { midQiOnly: true });
+export const resolveMonthGeneral = (year, month, day, hour = 0, minute = 0, second = 0) => {
+  const qi = resolveSolarTerm({ year, month, day, hour, minute, second }, { midQiOnly: true });
 
   // 中气交在占时之后而未给时辰时，退到上一个中气 —— 宁可慢一步换将，不可早换
   const branch = qi ? QI_TO_MONTH_GENERAL[qi.name] : '子';
@@ -563,7 +563,7 @@ const decorateBranch = (branch, { dayGanzhi, dayStem, heavenPlate, generals, xun
  * @param {number} input.day 占日公历日
  * @param {number} input.hour 占时（0-23）
  */
-export const castLiurenChart = ({ year, month, day, hour, minute = 0 }) => {
+export const castLiurenChart = ({ year, month, day, hour, minute = 0, second }) => {
   if (![year, month, day].every((v) => Number.isInteger(Number(v)))) return null;
 
   const h = Number(hour) || 0;
@@ -577,7 +577,7 @@ export const castLiurenChart = ({ year, month, day, hour, minute = 0 }) => {
   const dayBranch = dayGanzhi[1];
 
   const hourBranch = getHourBranch(h);
-  const monthGeneral = resolveMonthGeneral(Number(year), Number(month), Number(day), h, mi);
+  const monthGeneral = resolveMonthGeneral(Number(year), Number(month), Number(day), h, mi, second);
   const heavenPlate = buildHeavenPlate(monthGeneral.branch, hourBranch);
   if (!heavenPlate) return null;
 
@@ -618,6 +618,7 @@ export const castLiurenChart = ({ year, month, day, hour, minute = 0 }) => {
       day: Number(day),
       hour: Number(hour),
       minute: mi,
+      ...(second === undefined ? {} : { second }),
     },
     dayGanzhi,
     dayStem,

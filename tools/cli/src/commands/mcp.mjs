@@ -115,7 +115,7 @@ const invokeCliOnce = async (entry, argv, envOverrides) => {
     ...(envOverrides ? { env: { ...process.env, ...envOverrides } } : {}),
   });
 
-  const exit = result.code ?? 1;
+  let exit = result.code ?? EXIT.FAILED;
   const stdout = (result.stdout || '').trim();
 
   // 正常路径下 stdout 必是一个 JSON 信封（argv 里强制带了 --json）。
@@ -128,7 +128,8 @@ const invokeCliOnce = async (entry, argv, envOverrides) => {
     payload = null;
   }
 
-  if (!payload) {
+  if (typeof payload?.ok !== 'boolean') {
+    if (exit === EXIT.OK) exit = EXIT.FAILED;
     payload = {
       ok: false,
       exit,
@@ -149,6 +150,41 @@ const invokeCliOnce = async (entry, argv, envOverrides) => {
  * 模型决定下一步要读的东西，重新包装一遍只会把它们弄丢。
  */
 export const callTool = async (entry, args, { env } = {}) => {
+  // 在 argv 转换前验证类型，避免字符串布尔值或形似开关的位置参数改变命令语义。
+  for (const [name, value] of Object.entries(args ?? {})) {
+    const field = entry.parameters.find((p) => p.property === name);
+    const valid =
+      field &&
+      (field.type === 'array'
+        ? Array.isArray(value) && value.every((v) => typeof v === 'string')
+        : field.type === 'integer'
+          ? Number.isSafeInteger(value)
+          : typeof value === field.type);
+    if (
+      !valid ||
+      [value]
+        .flat()
+        .some(
+          (v) =>
+            typeof v === 'string' &&
+            (v.includes('\0') || (field.kind === 'positional' && v.startsWith('-')))
+        )
+    ) {
+      const payload = {
+        ok: false,
+        command: 'bazi ' + entry.path,
+        code: 'usage',
+        exit: EXIT.USAGE,
+        exitMeaning: EXIT_MEANING[EXIT.USAGE],
+        error: field ? '参数格式错误：' + name : '未知参数：' + name,
+        hint: '请按工具声明传入参数，布尔值请使用 true 或 false。',
+        next: 'bazi ' + entry.path + ' --help',
+        details: { parameter: name },
+        notes: [],
+      };
+      return { content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }], isError: true };
+    }
+  }
   const argv = argvForToolCall(entry, args);
   const effectiveEnv = buildEnv(env);
   const hasExplicitUrl = Boolean(effectiveEnv.BAZI_API_URL || effectiveEnv.BACKEND_BASE_URL);

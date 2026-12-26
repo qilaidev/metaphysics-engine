@@ -250,7 +250,8 @@ test('出生时刻缺时辰要当场拒绝，不能默认补 00:00', async () =>
   ]);
   assert.equal(code, 2);
   assert.equal(payload.code, 'usage');
-  assert.match(payload.next, /YYYY-MM-DDTHH:mm/);
+  assert.match(payload.hint, /YYYY-MM-DDTHH:mm/);
+  assert.equal(payload.next, 'bazi calc bazi --help');
 });
 
 test('起卦命令同样遵守这套契约', async () => {
@@ -310,4 +311,25 @@ test('--no-true-solar-time 与 --late-zi 能正确透传进请求负载', async 
   assert.equal(ziweiDry.code, 0);
   assert.equal(ziweiDry.payload.data.wouldRequest.body.lateZi, 'next-day');
   assert.equal(ziweiDry.payload.data.wouldRequest.body.trueSolarTime, false);
+});
+
+test('旧引擎忽略指定时间并返回 200 时拒绝输出错误命盘', async () => {
+  const stub = await startStubEngine({
+    body: { date: '2025-01-01', chartTime: { used: { minute: 27 } } },
+  });
+  try {
+    for (const args of [
+      ['calc', 'daily', '--date', '2024-02-04'],
+      ['calc', 'bazi', '--birth', '2024-02-04T16:27:00', '--gender', 'male'],
+      ['calc', 'liuyao', '--lines', '101010', '--hour', '16', '--minute', '27'],
+      ['calc', 'bazhai', '--birth', '2024-02-04T16:27:07', '--gender', 'female'],
+    ]) {
+      const { code, payload } = await runBaziJson(args, { env: { BAZI_API_URL: stub.url } });
+      assert.equal(code, 1);
+      assert.equal(payload.code, 'engine_time_mismatch');
+      assert.equal(payload.next, 'bazi stack status --json');
+    }
+  } finally {
+    await stub.close();
+  }
 });

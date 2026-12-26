@@ -33,7 +33,7 @@ const buildSteps = ({ skipInstall }) => {
       const result = initEnvFile();
       return {
         code: 0,
-        note: result.created ? '已创建' : result.changed.length ? '已补齐' : '已存在',
+        note: result.created ? '已创建' : '已存在',
       };
     },
   });

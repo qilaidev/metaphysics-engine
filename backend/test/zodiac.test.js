@@ -33,7 +33,7 @@ test('calculateRisingSign returns expected values for a reference case', () => {
 
   assert.equal(result.signKey, 'libra');
   assert.deepEqual(result.ascendant, {
-    longitude: 191.29,
+    longitude: 191.3,
     localSiderealTime: 6.69,
   });
 });
@@ -56,7 +56,7 @@ test('calculateRisingSign outputs a valid sign and ranges', () => {
   assert.ok(result.ascendant.localSiderealTime >= 0);
   assert.ok(result.ascendant.localSiderealTime < 24);
   assert.deepEqual(result.ascendant, {
-    longitude: 267.67,
+    longitude: 267.68,
     localSiderealTime: 13.29,
   });
 });

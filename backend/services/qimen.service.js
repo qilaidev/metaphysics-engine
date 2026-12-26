@@ -120,11 +120,11 @@ const MONTH_BRANCH_BY_JIEQI = {
 /**
  * 定当前所处节气及其交节时刻。奇门按节气行局，节气一换局数即变。
  *
- * 判定精确到分，且给了 `hour` 才作数：交节当天，交节时刻前后分属两个节气，
+ * 判定可带秒，交节当天，交节时刻前后分属两个节气，
  * 局数完全不同 —— 冬至、夏至那两天更是阳遁与阴遁的分界。
  */
-export const resolveJieQi = (year, month, day, hour = 0, minute = 0) =>
-  resolveSolarTerm({ year, month, day, hour, minute });
+export const resolveJieQi = (year, month, day, hour = 0, minute = 0, second = 0) =>
+  resolveSolarTerm({ year, month, day, hour, minute, second });
 
 /**
  * 符头：自占日**向前**寻最近的甲日或己日。
@@ -178,8 +178,16 @@ export const resolveYuan = (year, month, day) => {
  *
  * @param {object} [dayForYuan] 可选：符头按此公历日取（子初换日后的日）。缺省同 year/month/day。
  */
-export const resolveJu = (year, month, day, hour = 0, minute = 0, dayForYuan = null) => {
-  const jieqi = resolveJieQi(year, month, day, hour, minute);
+export const resolveJu = (
+  year,
+  month,
+  day,
+  hour = 0,
+  minute = 0,
+  dayForYuan = null,
+  second = 0
+) => {
+  const jieqi = resolveJieQi(year, month, day, hour, minute, second);
   if (!jieqi) return null;
   const entry = JIEQI_JU[jieqi.name];
   if (!entry) return null;
@@ -243,7 +251,7 @@ export const getHourGanzhi = (dayStem, hour) => {
  *
  * @param {object} input 公历年月日与时辰
  */
-export const castQimenChart = ({ year, month, day, hour, minute = 0 }) => {
+export const castQimenChart = ({ year, month, day, hour, minute = 0, second }) => {
   const y = Number(year);
   const m = Number(month);
   const d = Number(day);
@@ -251,9 +259,9 @@ export const castQimenChart = ({ year, month, day, hour, minute = 0 }) => {
   const mi = Number(minute) || 0;
   if (![y, m, d, h].every(Number.isFinite)) return null;
 
-  // 节气用实际占时（到分）；日干支与拆补符头按子初换日（23 点起入次日，与 0 点同盘）
+  // 节气用实际占时（可带秒）；日干支与拆补符头按子初换日（23 点起入次日，与 0 点同盘）
   const dayCivil = resolveDayForHour(y, m, d, h);
-  const juInfo = resolveJu(y, m, d, h, mi, dayCivil);
+  const juInfo = resolveJu(y, m, d, h, mi, dayCivil, second);
   if (!juInfo) return null;
 
   const lunar = Solar.fromYmd(dayCivil.year, dayCivil.month, dayCivil.day).getLunar();
@@ -262,7 +270,7 @@ export const castQimenChart = ({ year, month, day, hour, minute = 0 }) => {
    * 月令：取**节气月支**（交节换月），不取农历月。
    * 八门九星的旺相休囚死是四时之气，四时按节气分，与农历月建差着半个月。
    *
-   * 直接由定局所用的那个节气推出（节换月、气不换），与局数用同一个到分的判定。
+   * 直接由定局所用的那个节气推出（节换月、气不换），与局数用同一个交节判定。
    * 此前拿子初换日后那一天的 0 点去查 eightChar，交节日交节之后的时辰月令仍是上月，
    * 与同一盘里已经换了的局数互相矛盾。
    */
@@ -417,7 +425,14 @@ export const castQimenChart = ({ year, month, day, hour, minute = 0 }) => {
 
   return withSchool('qimen', {
     // 回显所用输入：minute 参与节气定局，不回显调用方无从核对
-    date: { year: y, month: m, day: d, hour: h, minute: mi },
+    date: {
+      year: y,
+      month: m,
+      day: d,
+      hour: h,
+      minute: mi,
+      ...(second === undefined ? {} : { second }),
+    },
     dayGanzhi,
     hourGanzhi,
     xunshou,

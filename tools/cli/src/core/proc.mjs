@@ -7,9 +7,10 @@ export const run = (command, args, { cwd, env = process.env, stdio = 'inherit' }
     const child = spawn(command, args, { cwd, env, stdio });
     let stdout = '';
     let stderr = '';
-    if (child.stdout) child.stdout.on('data', (chunk) => (stdout += chunk));
+    // 大型中文命盘可能在任意 UTF-8 字节处被分块。交给流解码，避免 MCP 文本中出现替换字符。
+    if (child.stdout) child.stdout.setEncoding('utf8').on('data', (chunk) => (stdout += chunk));
     if (child.stderr) {
-      child.stderr.on('data', (chunk) => {
+      child.stderr.setEncoding('utf8').on('data', (chunk) => {
         stderr += chunk;
         // json 模式下子进程输出被 pipe 走了，仍然要让人看得见，转发到本进程 stderr
         if (stdio !== 'inherit' && process.env.BAZI_CLI_STREAM_CHILD === '1') {
@@ -44,7 +45,7 @@ export const capture = (command, args, options = {}) => {
 };
 
 export const which = (command) => {
-  const result = capture('command', ['-v', command], { shell: '/bin/sh' });
+  const result = capture('/bin/sh', ['-c', 'command -v "$1"', 'which', command]);
   if (result.code !== 0 || !result.stdout) return null;
   return result.stdout.split('\n')[0].trim();
 };

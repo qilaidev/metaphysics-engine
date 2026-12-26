@@ -288,7 +288,8 @@ test('每条能力都声明了可复现性，且不可复现的说法进了工�
 
   // 按子树一刀切标注是这份数据最早的形态，两个方向都错过，所以两个方向都钉住：
   const daily = data.catalog.find((c) => c.name === 'bazi_calc_daily');
-  assert.equal(daily.reproducibility, 'not-reproducible', 'daily 没有日期参数，恒取引擎当日');
+  assert.equal(daily.reproducibility, 'conditional');
+  assert.deepEqual(daily.reproducibilityRequires, ['date']);
   const iching = data.catalog.find((c) => c.name === 'bazi_cast_iching');
   assert.equal(iching.reproducibility, 'conditional', '给定数字起卦是确定性的，不能标成恒不可复现');
 });

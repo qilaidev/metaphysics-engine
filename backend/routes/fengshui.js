@@ -1,7 +1,7 @@
 import { logger } from '../config/logger.js';
 import express from 'express';
 
-import { normalizeGender, isValidCalendarDate } from '../utils/validation.js';
+import { normalizeGender, isValidCalendarDate, parseInteger } from '../utils/validation.js';
 import { getShanghaiWallClock } from '../utils/timezone.js';
 import { buildBazhaiChart, buildAlmanac, buildNameGrids } from '../services/fengshui.service.js';
 
@@ -12,7 +12,7 @@ const fail = (res, error) => res.status(400).json({ error });
 router.post('/bazhai', (req, res) => {
   const { birthYear, birthMonth, birthDay, birthHour, birthMinute, gender, sitting } =
     req.body || {};
-  const year = Number(birthYear);
+  const year = parseInteger(birthYear);
   if (!Number.isInteger(year) || year < 1 || year > 9999) {
     return fail(res, 'birthYear is required.');
   }
@@ -22,17 +22,23 @@ router.post('/bazhai', (req, res) => {
   const monthGiven = birthMonth !== undefined && birthMonth !== null;
   const dayGiven = birthDay !== undefined && birthDay !== null;
   if (monthGiven !== dayGiven) return fail(res, 'birthMonth and birthDay must be given together.');
-  if (monthGiven && !isValidCalendarDate(year, Number(birthMonth), Number(birthDay))) {
+  if (monthGiven && !isValidCalendarDate(year, parseInteger(birthMonth), parseInteger(birthDay))) {
     return fail(res, 'Birth date does not exist.');
   }
+  const birthSecond =
+    req.body.birthSecond === undefined ? undefined : parseInteger(req.body.birthSecond);
+  if (birthSecond !== undefined && (!(birthSecond >= 0 && birthSecond < 60) || birthMinute == null))
+    return fail(res, 'birthSecond requires birthMinute and must be an integer between 0 and 59.');
+  if ((birthHour != null && !monthGiven) || (birthMinute != null && birthHour == null))
+    return fail(res, 'Time requires a complete date and hour.');
   if (birthHour !== undefined && birthHour !== null) {
-    const hour = Number(birthHour);
+    const hour = parseInteger(birthHour);
     if (!Number.isInteger(hour) || hour < 0 || hour > 23) {
       return fail(res, 'birthHour must be an integer between 0 and 23.');
     }
   }
   if (birthMinute !== undefined && birthMinute !== null) {
-    const minute = Number(birthMinute);
+    const minute = parseInteger(birthMinute);
     if (!Number.isInteger(minute) || minute < 0 || minute > 59) {
       return fail(res, 'birthMinute must be an integer between 0 and 59.');
     }
@@ -47,6 +53,7 @@ router.post('/bazhai', (req, res) => {
       birthDay,
       birthHour,
       birthMinute,
+      birthSecond,
       gender: normalizedGender,
       // 坐山认不出不算错：响应里的 houseResolution 会标 'unresolved'，
       // 与出生地认不出时 locationResolution 的处理方式一致

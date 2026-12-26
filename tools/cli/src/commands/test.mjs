@@ -88,6 +88,7 @@ const buildTestEnv = () => ({ ...process.env });
 
 export const testCommand = defineCommand({
   name: 'test',
+  allowPassthrough: true,
   summary: '跑测试（cli / lint / backend / engine）',
   // 测试本身是检查，但它 spawn 的 npm script 可以写任何东西（覆盖率产物等）。
   effect: 'local-write',
@@ -112,7 +113,7 @@ export const testCommand = defineCommand({
     { note: '把参数透传给底层 runner', command: 'bazi test backend -- --test-name-pattern=zodiac' },
   ],
   run: async ({ positionals, passthrough, flags, out }) => {
-    const bad = positionals.filter((p) => !TARGETS[p]);
+    const bad = positionals.filter((p) => !Object.hasOwn(TARGETS, p));
     if (bad.length) {
       throw usageError(`未知测试目标：${bad.join(', ')}`, {
         next: `可选：${Object.keys(TARGETS).join(' / ')}`,

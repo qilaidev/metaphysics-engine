@@ -1,16 +1,8 @@
 # HTTP API 导览
 
-> 机器契约是 [openapi.json](openapi.json)。两边不一致时以它为准。
+[OpenAPI 3.0.3 快照](openapi.json)由 `backend/services/apiSchema.service.js` 生成。运行时可在 `/api-docs` 浏览或从 `/api-docs.json` 下载。接口文档版本为 2.1.0，软件版本见 [package.json](../package.json)。
 
-引擎是**无状态的纯计算服务**：不存数据、不认用户、没有数据库。
-所有业务接口都是公开的 —— 没有注册、登录、会话、token，也没有历史记录、收藏、用户设置这些概念。
-调用方（你的后端、你的客户端、或者一个 AI Agent）自己决定要不要保存结果。
-
-唯一带鉴权的是 `/api-docs`（Basic Auth）和 `/metrics`（Bearer token），它们是运维面，不是业务面。
-
-**机器可读的契约是 [openapi.json](openapi.json)**，运行时挂在 `/api-docs`。
-这份文档是给人读的导览；两边不一致时以 `openapi.json` 为准 —— 它由
-`backend/services/apiSchema.service.js` 生成，CI 会比对快照，不会腐化。
+业务接口默认无需身份验证。引擎不提供用户账号和排盘历史，八字计算可使用缓存。对外提供服务时请在网关限制访问。生产环境的文档入口使用 Basic Auth，`/metrics` 使用 Bearer token。
 
 **流派口径真源是 `backend/constants/rulings.js`**。每个计算能力独立 module（八宅/
 择吉/姓名分开，不混装），响应带 `school`：`module`、`boundary`、本能力相关
@@ -53,6 +45,7 @@
 | `birthDay`              | ✓    | 1–31                                                                    |
 | `birthHour`             | ✓    | 0–23                                                                    |
 | `birthMinute`           |      | 0–59，默认 0                                                            |
+| `birthSecond`           |      | 0–59，未给时从该分钟的 00 秒比较交节                                    |
 | `gender`                | ✓    | `male` / `female`                                                       |
 | `birthLocation`         |      | 地名或 `"纬度,经度"`。只用于真太阳时，认得的地名见 `GET /api/locations` |
 | `timezone`              |      | IANA 时区名，如 `Asia/Shanghai`                                         |
@@ -60,12 +53,9 @@
 
 显式提供无效时区且未传有效偏移时返回 400。传坐标时建议同时给时区。只有表内中国城市和与其中心经、纬度各相差不超过 0.05° 的坐标可自动采用 `Asia/Shanghai`。其他已识别地点缺时区时返回 `no-timezone` 并跳过太阳时校正。日期变更线附近按与当地钟表时间最接近的太阳日计算。
 
-- **真太阳时参与排盘。** 只要 `birthLocation` 能解析出经度、且时区已知，四柱就按校正后的
-  时刻排。经度每偏离标准经线 1 度差 4 分钟，中国西部足以把时柱推到隔壁一柱。
-  响应的 `chartTime.used` 是实际用于排盘的时刻，`chartTime.trueSolarTime.clockTime`
-  保留原始钟表时间，两者可直接对照。传 `trueSolarTime: false` 可关掉，退回按钟表时间排。
-- **`birthMinute` 参与真太阳时，进而影响四柱。** 校正量按分钟计算，落在时辰交界上时，
-  分钟会决定落在哪一柱。不给则按 0 分处理。
+- **八字有两个时间基准。** 年柱、月柱按出生瞬间换算的东八区时刻 `chartTime.termReference` 比较节气，起运仍按分钟折算。日柱、时柱取 `chartTime.used`，有经度和时区时按真太阳时校正。传 `trueSolarTime: false` 可关掉校正。
+- **校正量随出生时刻变化。** 经度每差 1° 对应 4 分钟。均时差按实际 UTC 瞬间的太阳视时角与平太阳时角之差计算，使用[视恒星时](https://aa.usno.navy.mil/faq/GAST)。`chartTime.trueSolarTime` 中的 `clockTime` 保留原始钟表时间，`eotModel` 标识算法，1901–2100 年以外标记 `extrapolated: true`。
+- **核对换月。** 八字 `chartTime.monthBoundary` 给出本月起点 `currentJie` 和下一次换月 `nextJie`。未给秒数且该分钟内会换月时，`minuteAmbiguous` 为真。以 2024 年立春为例，`16:27` 按 `16:27:00` 排，`16:27:07` 已切换到新年、新月。显式输入 `:00` 表示已知秒数。距离交节过近时另有 `notice` 提示，见[精度报告](precision.md)。
 
 更多这类边界见 [.claude/skills/bazi-cli/SKILL.md](../.claude/skills/bazi-cli/SKILL.md)。
 
@@ -78,7 +68,7 @@ AI 解读类接口（`*/ai-interpret`、`full-analysis`）都接受一个可选�
 
 #### 未知时辰
 
-仅此接口支持 `unknownHour: true`。省略 `birthHour` 和 `birthMinute`，仍可传入地点、时区和真太阳时开关。常规单盘必须明确提供小时，`null`、空白、布尔值均返回 400。
+仅此接口支持 `unknownHour: true`。省略 `birthHour`、`birthMinute` 和 `birthSecond`，仍可传入地点、时区和真太阳时开关。常规单盘必须明确提供小时，`null`、空白、布尔值均返回 400。
 
 ```json
 { "birthYear": 2024, "birthMonth": 2, "birthDay": 4, "gender": "male", "unknownHour": true }
@@ -151,10 +141,10 @@ curl -X POST http://127.0.0.1:4000/api/bazi/calculate \
 排盘，返回十二宫、十四主星、六吉六煞、四化、大限。十二宫自命宫**逆布**（兄弟宫在命宫
 前一位、父母宫在后一位），与「阳男阴女大限顺行、第二大限走父母宫」同一条判据。
 必填 `birthYear` / `birthMonth` /
-`birthDay` / `birthHour` / `gender`，可选 `birthMinute`、`birthLocation`、`timezone` /
+`birthDay` / `birthHour` / `gender`，可选 `birthMinute`、`birthSecond`、`birthLocation`、`timezone` /
 `timezoneOffsetMinutes`、`trueSolarTime`。时刻解析与八字**同一套**：给了出生地与时区就按真太阳时排，
 表内中国城市缺时区默认北京时间，夏令时墙钟先归一；实际所用时刻回显在 `chartTime.used`。
-紫微不看节气，年月日时一律取当地（已校正）时刻。不存在的日期（2 月 30 日）返回 400。
+紫微安星按当地校正后的时刻取农历日期。仅供对照的 `lunar.monthStem/monthBranch` 取东八区交节时刻，与同一瞬间的八字一致。不存在的日期（2 月 30 日）返回 400。
 可选 `flowYear`（公历年份）：给了就在响应 `flowYear` 附上该年的流年命宫、流年四化、小限与所值大限；
 CLI 对应 `--year`。
 
@@ -186,16 +176,15 @@ CLI 对应 `--year`。
 
 星曜庙旺利陷**不由引擎提供**，这是架构边界不是缺口：它属于断语层，各家对「得地」
 「利」的划分出入极大。引擎给出的是盘的结构（安星、宫位、四化、大限），庙旺由调用方
-按所宗流派叠加。详见 [README 的能力边界](../README.md#一条贯穿全部能力的边界结构归引擎断语归调用方)。
+按所宗流派叠加。详见 [README 的能力边界](../README.md#排盘规则与解读)。
 
 ## 六爻 Liu Yao
 
 ### POST /api/liuyao/chart
 
-京房纳甲装卦。必填 `lines`（六个 0/1，自初爻起），可选 `changingLines`（动爻位 1..6）
-与起卦日期 `year`/`month`/`day`/`hour`（不给日期则取当日，此时结果不可复现，`castDate` 会回显实际所用日期）。
-`hour` 参与两件事：23 点按**子初换日**取次日日干支（与六壬奇门同属时家口径，`school.shared.ziChu`），
-月建按交节时刻定；不给 `hour` 则按正午取。不存在的日期与非整数 `hour` 返回 400。
+京房纳甲装卦。必填 `lines`（六个 0/1，自初爻起），可选 `changingLines`（动爻位 1..6，不可重复）。23 点起按子初换日取次日日干支，月建独立按实际交节时刻判断。
+
+六爻、六壬、奇门共用东八区起课时间。日期 `year/month/day` 必须一起提供或全部省略，省略则取当天。`minute` 需配 `hour`，`second` 需配 `minute`。给了小时后，未给的分秒补 0。省略小时，六爻按正午，六壬和奇门按当前时分秒。六爻采用的时刻见 `castDate.date`，六壬和奇门见 `date`。
 
 返回卦名与《周易》序号、八宫归属与世卦名目、世应、逐爻的纳甲干支/六亲/六神、伏神、
 旬空、动爻与之卦。
@@ -222,7 +211,7 @@ CLI 对应 `--year`。
 
 ### POST /api/liuren/chart
 
-月将加时起课。全部参数可选（`year`/`month`/`day`/`hour`），不给则取服务器当下。
+月将加时起课。日期和时分秒参数同六爻。要复现请给全日期和小时。
 
 返回月将（含所值中气）、天地盘、日干寄宫、四课、三传、十二天将、旬空。
 三传九宗门全备：贼克（元首/重审）、比用（知一）、涉害（含见机/察微/复等）、遥克（蒿矢/弹射）、
@@ -279,9 +268,7 @@ CLI 对应 `--year`。
 认不出不报错，`houseResolution` 标 `unresolved`，命卦那一半照常给出。
 八宅论的是命卦配宅卦，只给出生信息时只有人那一半。
 
-**交节精确到分**，所以结果带 `lifeTrigram.precision` 标明可信度：`minute`（年月日时给全）、
-`day`（没给时刻，交节当天只能按零点算，**存疑**）、`year`（只给年份，完全没过立春这道关）。
-`lifeTrigram.lichunAt` 给出该年立春的确切时刻，便于自行核对。
+`lifeTrigram.precision` 标明出生时间的输入粒度。传入秒为 `second`，有小时未给秒为 `minute`（缺分钟按 0），仅日期为 `day`（按零点比较），仅年份为 `year`（无法核对立春）。立春当日可对照 `lifeTrigram.lichunAt` 核实。
 
 ### GET /api/fengshui/almanac
 
@@ -347,7 +334,7 @@ seed 悄悄给出同一副牌。
 
 ### POST /api/iching/divine
 
-起卦。给 `numbers` 时是确定性的；`method: time` 由调用时刻决定卦象，不可复现。
+数字起卦传 `numbers`，包含三个正的安全整数。时间起卦传 `method: time`，可给全东八区 `year/month/day/hour` 复现。省略时间时使用当下时刻。
 
 ### POST /api/iching/ai-interpret
 
@@ -362,28 +349,35 @@ seed 悄悄给出同一副牌。
 | GET  | `/api/zodiac/compatibility`    | `primary`、`secondary` 查询参数，必填 |
 | POST | `/api/zodiac/rising`           | 见下                                  |
 
-`POST /api/zodiac/rising` 计算上升星座，必填 `birthDate`、`birthTime`、
-`timezoneOffsetMinutes`、`latitude`、`longitude`。
+`POST /api/zodiac/rising` 计算上升星座，必填 `birthDate`、`birthTime`（`HH:mm[:ss]`）、`latitude`、`longitude`。另需从 IANA 时区 `timezone` 和固定偏移 `timezoneOffsetMinutes` 中选一个。上升点采用视恒星时和真黄赤交角，判定星座时使用未舍入的黄经。`ascendant.longitude` 保留两位小数，`signBoundary.longitude` 保留六位便于核对。距边界小于 0.01° 时 `nearBoundary` 为真。
 
 ## 合盘 Synastry
 
 ### POST /api/synastry/analyze
 
-两组出生信息的相性分析。必填 `personA` 和 `personB`，各自是一组[约定](#约定)里的出生字段。
+两组出生信息的相性分析。必填 `personA` 和 `personB`，各自是一组[约定](#约定)里的出生字段。两人的时区、偏移和真太阳时开关分别处理。
 
 ## 日历 Calendar
 
+### GET /api/calendar/jieqi
+
+必填查询参数 `at`。时间按东八区，`offsetMinutes` 为 480。
+
+- `2024` 返回全年 24 个节气，含交节时刻、[太阳黄经](https://www.hko.gov.hk/sc/gts/time/24solarterms.htm)与中气标志。
+- `2024-02-04` 按当天零点查询。`2024-02-04T16:27:07` 查询具体时刻，秒可省略。返回 `current/next`、`currentJie/nextJie`、`currentMidQi/nextMidQi` 及当天的 `today` 列表。交节当秒计入新节气。临界时刻会附带 `notice`。
+
+历表来自 lunar-javascript。离线测试依据[香港天文台《2024 年年历》](https://www.hko.gov.hk/tc/gts/astron2024/files/HKO_almanac_2024.pdf)核对全年 24 个节气及 12 次日中天。年历仅公布到分钟，秒级输入和切换测试只能验证程序对历表的处理。
+
 ### GET /api/calendar/daily
 
-当日日柱与流日运势。全部查询参数可选：`birthYear`、`birthMonth`、`birthDay`、
-`birthHour`、`gender` —— 给了就结合本命盘，不给就只返回当日信息。
+可选 `date=YYYY-MM-DD` 指定流日，默认东八区当天。只查日柱无需出生信息。个人化流日需完整提供 `birthYear`、`birthMonth`、`birthDay`、`birthHour`、`gender`，其余出生字段同常规八字单盘。响应带本命日柱 `natalDay` 和排盘时间 `chartTime`。请留意 GET 查询参数可能出现在代理访问日志中。
 
 ## 地点 Locations
 
 ### GET /api/locations
 
 真太阳时校正认得的地点表（88 个城市，每条带中文名与常见别名）。
-可选 `search` 查询参数做过滤，中英文都能搜。
+可选 `search` 查询参数做过滤，中英文都能搜。CLI 用 `./bazi calc locations --search 北京`。
 
 表里没有的地名**不报错**，只是不做校正：响应里 `chartTime.trueSolarTime` 为 `null`，
 `chartTime.used` 就是原始钟表时间。排查「盘和预期差一柱」时先看这两个字段。

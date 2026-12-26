@@ -400,10 +400,10 @@ describe('关键口径 key 不得静默改名', () => {
       seed: 'fnv1a-mulberry32',
     },
     rising: {
-      model: 'simplified-gmst-obliquity',
+      model: 'gast-true-obliquity',
     },
     daily: {
-      dateSource: 'engine-today-only',
+      dateSource: 'date-or-shanghai-today',
     },
     zodiac: {
       content: 'static-sign-content',

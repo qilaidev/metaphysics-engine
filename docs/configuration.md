@@ -28,9 +28,10 @@
 | `BAZI_CLI_STREAM_CHILD=1` | 把子进程 stderr 实时转发出来，排查 `stack up` / `test` 卡住时用     |
 | `NO_COLOR`                | 通用约定，置任意值即关彩色。非 TTY 本来就不上色，CI 里不必特意设    |
 
-**一个容易踩的优先级**：`BAZI_API_URL` 缺省时 CLI 会退到 `BACKEND_BASE_URL`。
-后者是引擎侧变量（只用于 OpenAPI 的 `servers`），要是它躺在 `.env` 里指着线上域名，
-`./bazi calc` 就会静默打到线上而不是本机。想确认这次打的是哪个地址，看 `./bazi stack status --json`。
+**调用地址**按 `BAZI_API_URL`、`BACKEND_BASE_URL`、`http://127.0.0.1:$PORT` 的顺序选择。
+只有前两项都为空时，MCP 才允许在本地服务不可达时启动内置引擎。旧版开发模板曾填入
+`http://localhost:4000`，已有配置会被保留。想让调用跟随本机端口时，请确认两项均为空。
+`./bazi stack status` 只检查本地服务。
 
 `PORT` / `NODE_ENV` / `REDIS_URL` / `DOCS_PASSWORD` 这几个 CLI 也读一份 ——
 它要据此算出该打哪个端口、`env check` 该按哪套口径校验。语义以引擎侧为准。
@@ -43,14 +44,14 @@
 
 ## 进程与绑定
 
-| 变量                | 默认                             | 说明                                                                                        |
-| ------------------- | -------------------------------- | ------------------------------------------------------------------------------------------- |
-| `NODE_ENV`          | （空）                           | `production` 打开启动校验、限流默认、文档鉴权                                               |
-| `PORT`              | `4000`                           | 监听端口                                                                                    |
-| `BIND_HOST`         | 生产 `0.0.0.0`，开发 `127.0.0.1` | 进程在容器/主机内监听的地址。容器内用 `0.0.0.0` 是对的                                      |
-| `BACKEND_BIND_ADDR` | `127.0.0.1`                      | **compose 发布到宿主的网卡**，不是 Node 的 listen。发布到 `0.0.0.0` 会写 iptables，绕过 ufw |
-| `BACKEND_BASE_URL`  | `http://localhost:$PORT`         | 只用于 OpenAPI `servers`。生产不要指向 localhost（除非 `ALLOW_LOCALHOST_PROD=true`）        |
-| `LOG_LEVEL`         | pino 默认                        | `trace`…`fatal`                                                                             |
+| 变量                | 默认                             | 说明                                                                                               |
+| ------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`          | （空）                           | `production` 打开启动校验、限流默认、文档鉴权                                                      |
+| `PORT`              | `4000`                           | 监听端口                                                                                           |
+| `BIND_HOST`         | 生产 `0.0.0.0`，开发 `127.0.0.1` | 进程在容器/主机内监听的地址。容器内用 `0.0.0.0` 是对的                                             |
+| `BACKEND_BIND_ADDR` | `127.0.0.1`                      | **compose 发布到宿主的网卡**，不是 Node 的 listen。发布到 `0.0.0.0` 会写 iptables，绕过 ufw        |
+| `BACKEND_BASE_URL`  | `http://localhost:$PORT`         | 设置 OpenAPI `servers` 和 CLI 备用地址。生产不要指向 localhost（除非 `ALLOW_LOCALHOST_PROD=true`） |
+| `LOG_LEVEL`         | pino 默认                        | `trace`…`fatal`                                                                                    |
 
 ## 优雅停机与 HTTP 超时
 

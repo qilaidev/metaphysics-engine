@@ -1,6 +1,12 @@
 import { defineCommand } from '../core/registry.mjs';
 import { usageError } from '../core/errors.mjs';
-import { callApi, describeRequest, resolveTimeout } from '../core/apiClient.mjs';
+import {
+  callApi,
+  describeRequest,
+  resolveTimeout,
+  TIMEOUT_FLAG,
+  parseDate,
+} from '../core/apiClient.mjs';
 
 /**
  * 能力命令：起卦类。
@@ -15,8 +21,7 @@ const ICHING_METHODS = ['number', 'time'];
 const parseNumbers = (raw) => {
   const parts = String(raw)
     .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
+    .map((s) => s.trim());
   if (parts.length !== 3) {
     throw usageError(`--numbers 需要三个数字，收到 ${parts.length} 个`, {
       next: 'bazi cast iching --numbers 7,8,9 --json',
@@ -24,8 +29,11 @@ const parseNumbers = (raw) => {
     });
   }
   const numbers = parts.map((p) => Number(p));
-  if (numbers.some((n) => !Number.isFinite(n))) {
-    throw usageError(`--numbers 里有不是数字的项："${raw}"`, {
+  if (
+    parts.some((p) => !/^\d+$/.test(p)) ||
+    numbers.some((n) => !Number.isSafeInteger(n) || n < 1)
+  ) {
+    throw usageError(`--numbers 必须是三个正整数："${raw}"`, {
       next: 'bazi cast iching --numbers 7,8,9 --json',
     });
   }
@@ -37,15 +45,11 @@ const ichingCommand = defineCommand({
   summary: '易经起卦：本卦、变爻',
   description:
     'method=number 用给定的三个数起卦（同样的数字得同样的卦，可复现）；\n' +
-    'method=time 用当前时刻起卦 —— 每次调用结果都不同，不要用它做回归测试。',
-  /**
-   * cast 这一支整体不可复现，但这条命令是例外：给定数字起卦是纯计算。
-   * 曾经整棵 cast 子树被一刀切标成 not-reproducible，于是"要可复现的卦就用
-   * --numbers"这条唯一的出路，在 schema 里是看不见的。
-   */
+    'method=time 可指定东八区 --date 与 --hour，省略两者则取当前时刻。',
+  // requires 列出默认数字法的充分条件，时间法另需注明日期和小时。
   reproducibility: {
     key: 'conditional',
-    note: '--method number 配 --numbers 时是纯计算，同样的数字必得同样的卦，可用于回归比对；--method time 由调用时刻决定，每次都不同。',
+    note: '--method number 配 --numbers 时是纯计算，同样的数字必得同样的卦，可用于回归比对。--method time 给全 --date 和 --hour 也可以重放。',
     requires: ['numbers'],
   },
   flags: [
@@ -58,12 +62,25 @@ const ichingCommand = defineCommand({
     {
       name: 'numbers',
       type: 'string',
-      summary: '三个数字，逗号分隔，如 7,8,9（method=number 必填）',
+      summary: '三个正整数，逗号分隔，如 7,8,9（method=number 必填）',
     },
-    { name: 'timeout', type: 'number', summary: '请求超时毫秒数' },
+    { name: 'date', type: 'string', summary: '时间起卦日期 YYYY-MM-DD，与 --hour 同给' },
+    {
+      name: 'hour',
+      type: 'number',
+      integer: true,
+      minimum: 0,
+      maximum: 23,
+      summary: '时间起卦小时 0..23，按东八区取时支',
+    },
+    TIMEOUT_FLAG,
   ],
   examples: [
     { note: '用数字起卦（可复现）', command: 'bazi cast iching --numbers 7,8,9 --json' },
+    {
+      note: '按东八区时刻重放',
+      command: 'bazi cast iching --method time --date 2024-02-04 --hour 16 --json',
+    },
     { note: '用当前时刻起卦', command: 'bazi cast iching --method time --json' },
   ],
   run: async ({ flags, out }) => {
@@ -76,6 +93,8 @@ const ichingCommand = defineCommand({
 
     const body = { method };
     if (method === 'number') {
+      if (flags.date !== undefined || flags.hour !== undefined)
+        throw usageError('--date 和 --hour 仅用于 --method time');
       if (flags.numbers === undefined) {
         throw usageError('method=number 需要 --numbers', {
           hint: '想让引擎按当前时刻起卦就用 --method time。',
@@ -83,8 +102,12 @@ const ichingCommand = defineCommand({
         });
       }
       body.numbers = parseNumbers(flags.numbers);
-    } else if (flags.numbers !== undefined) {
-      out.warn('--method time 会忽略 --numbers（卦象由当前时刻决定）');
+    } else {
+      if (flags.numbers !== undefined) throw usageError('--method time 不能与 --numbers 混用');
+      if ((flags.date === undefined) !== (flags.hour === undefined))
+        throw usageError('重放时间起卦需要同时给 --date 和 --hour');
+      if (flags.date !== undefined)
+        Object.assign(body, parseDate(flags.date), { hour: flags.hour });
     }
 
     const path = '/api/iching/divine';
@@ -111,7 +134,12 @@ const ichingCommand = defineCommand({
         .filter((l) => moving.has(l.position) && l.yaoText)
         .map((l) => `${l.yaoText.title}: ${l.yaoText.text}`);
       return [
+        d.timeContext?.lunar?.notice,
+        d.timeContext
+          ? `起卦（东八区） ${d.timeContext.year}-${d.timeContext.month}-${d.timeContext.day} ${d.timeContext.hour} 时`
+          : null,
         `本卦: ${name}`,
+        d.changedHexagram?.name ? `之卦: ${d.changedHexagram.name}` : null,
         changing,
         d.hexagram?.text?.gua ? `卦辞: ${d.hexagram.text.gua}` : null,
         d.hexagram?.text?.daXiang ? `大象: ${d.hexagram.text.daXiang}` : null,
@@ -151,7 +179,7 @@ const tarotCommand = defineCommand({
       type: 'string',
       summary: '随机种子（任意字符串，≤200 字符）。给了它结果就可复现，响应里 reproducible 为 true',
     },
-    { name: 'timeout', type: 'number', summary: '请求超时毫秒数' },
+    TIMEOUT_FLAG,
   ],
   examples: [
     { note: '抽一张', command: 'bazi cast tarot --json' },
@@ -164,6 +192,7 @@ const tarotCommand = defineCommand({
   ],
   run: async ({ flags, out }) => {
     const body = { spreadType: flags.spread ?? 'SingleCard' };
+    if (flags.seed?.length > 200) throw usageError('--seed 最多 200 个字符');
     if (flags.seed !== undefined) body.seed = flags.seed;
     const path = '/api/tarot/draw';
 

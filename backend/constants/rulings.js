@@ -46,8 +46,8 @@ export const SHARED_RULINGS = {
   },
   solarTermPrecision: {
     key: 'solar-term-to-minute',
-    cn: '节气交节精确到分',
-    note: '年月柱、月将、奇门定局、八宅定年都以交节时刻为界，不是按「整天」切。',
+    cn: '交节按时刻比较，可指定到秒',
+    note: '未给秒按 00 秒。交节当秒起换年月柱、月将、奇门局或八宅年，按各自对应的节或中气判定。',
     alternative: '只比到日（交节当天会错边）',
   },
   trueSolarTimeDefault: {
@@ -484,7 +484,7 @@ export const BAZHAI_RULINGS = {
 export const ALMANAC_RULINGS = {
   module: 'almanac',
   cn: '择吉',
-  /** 历注按日给出、无时刻可比，故不挂「交节精确到分」——那一条对择吉名不副实。 */
+  /** 历注按日给出、无时刻可比，故不挂「按时刻交节」——那一条对择吉名不副实。 */
   sharedKeys: [],
   dayGranularity: {
     key: 'lichun-day-inclusive',
@@ -663,9 +663,9 @@ export const RISING_RULINGS = {
   cn: '上升星座',
   sharedKeys: [],
   model: {
-    key: 'simplified-gmst-obliquity',
-    cn: '简化 GMST + 黄赤交角模型，非 Swiss Ephemeris 级星历',
-    note: '结果可复现，但与专业星历软件可能有分位差；勿逐分强比对。',
+    key: 'gast-true-obliquity',
+    cn: '视恒星时与真黄赤交角，UTC 近似 UT1',
+    note: '分座按未舍入的黄经计算。靠近边界或极圈时，对出生时间与地点敏感。',
   },
   input: {
     key: 'lat-lon-tz-required',
@@ -679,9 +679,9 @@ export const DAILY_RULINGS = {
   cn: '流日',
   sharedKeys: ['lateZiDayRollover'],
   dateSource: {
-    key: 'engine-today-only',
-    cn: '日柱恒取引擎当日，无日期参数',
-    note: 'not-reproducible；要可复现历注用 almanac --date。',
+    key: 'date-or-shanghai-today',
+    cn: '日柱按指定日期，缺省取东八区当天',
+    note: '指定 date 后可复现。',
   },
   personalization: {
     key: 'optional-birth-ganzhi-score',

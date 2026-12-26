@@ -3,7 +3,7 @@
  *
  * 口径真源：constants/rulings.js 的 ZODIAC_RULINGS / RISING_RULINGS。
  * - 星座资料是静态内容表
- * - 上升用简化 GMST 模型，可复现但非专业星历级精度
+ * - 上升用视恒星时与真黄赤交角，UTC 近似 UT1
  */
 
 import {
@@ -11,6 +11,7 @@ import {
   MODALITY_COMPATIBILITY,
   ZODIAC_PERIODS,
 } from '../constants/zodiac.js';
+import { apparentSky } from '../utils/apparentSky.js';
 import { utcMillisFor } from '../utils/timezone.js';
 import { withSchool } from '../constants/rulings.js';
 
@@ -41,24 +42,19 @@ export const calculateRisingSign = ({
   birthDay,
   birthHour,
   birthMinute,
+  birthSecond = 0,
   latitude,
   longitude,
   timezoneOffsetMinutes,
 }) => {
   const offsetMinutes = Number.isFinite(timezoneOffsetMinutes) ? timezoneOffsetMinutes : 0;
   const utcMillis =
-    utcMillisFor(birthYear, birthMonth - 1, birthDay, birthHour, birthMinute || 0, 0) -
+    utcMillisFor(birthYear, birthMonth - 1, birthDay, birthHour, birthMinute || 0, birthSecond) -
     offsetMinutes * 60 * 1000;
 
-  const jd = utcMillis / 86400000 + 2440587.5;
-  const t = (jd - 2451545.0) / 36525;
-  const gmst = normalizeAngle(
-    280.46061837 + 360.98564736629 * (jd - 2451545.0) + 0.000387933 * t * t - (t * t * t) / 38710000
-  );
-  const lst = normalizeAngle(gmst + longitude);
-
+  const { gast, epsilon } = apparentSky(utcMillis);
+  const lst = normalizeAngle(gast + longitude);
   const theta = degToRad(lst);
-  const epsilon = degToRad(23.439291 - 0.0130042 * t);
   const phi = degToRad(latitude);
 
   const ascRad = Math.atan2(
@@ -82,10 +78,16 @@ export const calculateRisingSign = ({
 
   return withSchool('rising', {
     signKey,
-    precision: 'simplified-gmst',
+    precision: 'apparent-sidereal-time',
+    // 保留两位小数的旧字段，分座依据为舍入前的黄经。
+    signBoundary: {
+      longitude: Number(ascDeg.toFixed(6)) % 360,
+      distanceDegrees: Number(Math.min(ascDeg % 30, 30 - (ascDeg % 30)).toFixed(6)),
+      nearBoundary: Math.min(ascDeg % 30, 30 - (ascDeg % 30)) < 0.01,
+    },
     ascendant: {
-      longitude: Number(ascDeg.toFixed(2)),
-      localSiderealTime: Number((lst / 15).toFixed(2)),
+      longitude: Number(ascDeg.toFixed(2)) % 360,
+      localSiderealTime: Number((lst / 15).toFixed(2)) % 24,
     },
   });
 };

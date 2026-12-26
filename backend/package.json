@@ -1,9 +1,9 @@
 {
   "name": "metaphysics-engine-backend",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
-  "description": "Stateless HTTP surface over the BaZi / Zi Wei Dou Shu / Tarot / I Ching / Zodiac / Synastry calculation engine, with OpenAPI, health checks and optional AI providers.",
+  "description": "Stateless Node.js HTTP API for BaZi, Zi Wei Dou Shu, Chinese calendar and astrology calculations, with an OpenAPI contract and optional AI interpretation.",
   "license": "MIT",
   "author": "qilaidev",
   "homepage": "https://github.com/qilaidev/metaphysics-engine#readme",

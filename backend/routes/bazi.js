@@ -4,6 +4,7 @@ import {
   getBaziCalculation,
   getBaziCalculationWithMeta,
   resolveChartTime,
+  chartTimeFields,
 } from '../services/calculations.service.js';
 import { calculateUnknownHour } from '../services/unknownHour.service.js';
 import { validateBaziInput } from '../utils/validation.js';
@@ -35,19 +36,7 @@ const projectBaziResponse = (result, payload) => {
 
   return {
     ...result,
-    chartTime: {
-      used: {
-        year: resolvedTime.year,
-        month: resolvedTime.month,
-        day: resolvedTime.day,
-        hour: resolvedTime.hour,
-        minute: resolvedTime.minute,
-      },
-      termReference: resolvedTime.termReference || null,
-      dstNormalized: resolvedTime.dstNormalized || null,
-      trueSolarTime: resolvedTime.trueSolarTime,
-      locationResolution,
-    },
+    chartTime: chartTimeFields(resolvedTime),
     ...(resolvedTime.birthMeta || {
       timezoneOffsetMinutes: null,
       birthTimestamp: null,

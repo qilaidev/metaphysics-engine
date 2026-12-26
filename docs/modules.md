@@ -30,7 +30,7 @@ constants/rulings.js   ← 唯一真源：每条口径带 key / cn / 选定值 /
         └─ backend/test/rulings_lock.test.js 钉死 key 与数值
 ```
 
-- `SHARED_RULINGS` 是跨术数共用的时间口径（子初换日 / 晚子不换日 / 交节精确到分 /
+- `SHARED_RULINGS` 是跨术数共用的时间口径（子初换日 / 晚子不换日 / 交节可输入秒 /
   给齐地点时区时默认真太阳时）。八字保留晚子不换日、时家六壬奇门按子初换日，两条**并存不矛盾**：
   它们是不同术数的既定口径，别为了「统一」把任一边改掉。
 - 每个能力一个 module，互不混装。当前 14 个：
@@ -49,7 +49,7 @@ constants/rulings.js   ← 唯一真源：每条口径带 key / cn / 选定值 /
 
 ### `jieqi.service.js`
 
-给精确到分的墙钟，定它落在哪个节气或中气。比较用 `YYYYMMDDHHmm` 整数，不经 `Date`，避免服务器时区把东八区节气表漂走。
+给可带秒的东八区墙钟，定它落在哪个节气或中气。比较用 `YYYYMMDDHHmmss` 整数，不经 `Date`，避免服务器时区把东八区节气表漂走。
 
 必须走这一层的原因：以前各体系自己比「日」，同一张生辰会落进不同节气。另外 `getJieQiTable()` 混有拼音键，只扫中文键会把每年冬至到年末判成大雪，奇门阴阳遁整盘颠倒。
 
@@ -63,7 +63,7 @@ constants/rulings.js   ← 唯一真源：每条口径带 key / cn / 选定值 /
 
 ### `solarTime.service.js`
 
-真太阳时 = 经度差 + 均时差。地名表 `KNOWN_LOCATIONS`（88 城，含中文/别名）。认不出不报错，只跳过校正。坐标串 `"纬度,经度"` 永远可靠。
+真太阳时由民用时刻、经度差与按 UTC 瞬间计算的均时差得到。地名表 `KNOWN_LOCATIONS`（88 城，含中文/别名）。认不出不报错，只跳过校正。坐标串 `"纬度,经度"` 建议配时区使用。
 
 `chartTime.locationResolution.status` 取值：`applied` / `unresolved` / `no-timezone` / `absent` / `disabled`。只有 `applied` 表示这张盘用了校正后的时刻。
 

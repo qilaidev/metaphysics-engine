@@ -45,8 +45,8 @@ export class CliError extends Error {
   }
 }
 
-export const usageError = (message, { next, details } = {}) =>
-  new CliError(message, { exit: EXIT.USAGE, code: 'usage', next, details });
+export const usageError = (message, { hint, next, details } = {}) =>
+  new CliError(message, { exit: EXIT.USAGE, code: 'usage', hint, next, details });
 
 export const envError = (message, { hint, next, details } = {}) =>
   new CliError(message, { exit: EXIT.ENV, code: 'env_not_ready', hint, next, details });
